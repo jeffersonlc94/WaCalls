@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronUp, CircleHelp, Copy, Eye, EyeOff, Loader2, PhoneCall, RefreshCw, Save, ShieldCheck, Unplug } from "lucide-react";
 import { toast } from "sonner";
+import { errorText, toastError } from "@/lib/errors";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -116,7 +117,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
         setCfg(c);
         setEdit({ access_token: "", app_secret: "", forward_url: c.forward_url, graph_version: c.graph_version });
       })
-      .catch((e) => toast.error((e as Error).message));
+      .catch((e) => toastError(e));
     return () => {
       alive = false;
     };
@@ -132,7 +133,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
     setSipError(null);
     getWabaSip(session.id)
       .then((s) => alive && setSip(s))
-      .catch((e) => alive && setSipError((e as Error).message));
+      .catch((e) => alive && setSipError(errorText(e)));
     return () => {
       alive = false;
     };
@@ -148,7 +149,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
     setRouteError(null);
     getWebhookRoute(session.id)
       .then((r) => alive && setRoute(r))
-      .catch((e) => alive && setRouteError((e as Error).message));
+      .catch((e) => alive && setRouteError(errorText(e)));
     return () => {
       alive = false;
     };
@@ -160,7 +161,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
       setRouteError(null);
     } catch (e) {
       setRoute(null);
-      setRouteError((e as Error).message);
+      setRouteError(errorText(e));
     }
   };
 
@@ -213,7 +214,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
     try {
       await fn();
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     } finally {
       setBusy(null);
     }

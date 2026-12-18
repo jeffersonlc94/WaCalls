@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { Building2, Facebook, KeyRound, Loader2, Settings2 } from "lucide-react";
 import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,7 +130,7 @@ export const WabaConnectDialog = ({
       const res = await finishEmbeddedSignup({ ...r, name: form.name || "WhatsApp API", pin: pin || undefined });
       done(res.id, res.warnings);
     } catch (err) {
-      toast.error((err as Error).message);
+      toastError(err);
     } finally {
       setBusy(null);
     }
@@ -144,7 +145,7 @@ export const WabaConnectDialog = ({
       const { id } = await createWabaSession(body);
       done(id);
     } catch (err) {
-      toast.error((err as Error).message);
+      toastError(err);
     } finally {
       setBusy(null);
     }

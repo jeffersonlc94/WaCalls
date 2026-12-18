@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Building2, Loader2, Plus, QrCode, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -32,7 +32,7 @@ export const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
       setActiveSession(id);
       onNavigate?.();
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     } finally {
       setCreating(false);
     }
@@ -42,7 +42,7 @@ export const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
     try {
       await deleteSession(id);
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     }
   };
 

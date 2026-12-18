@@ -145,9 +145,7 @@ func (s *WabaSession) validate(ctx context.Context) error {
 func explainGraphErr(err error) string {
 	var ae *waba.APIError
 	if errors.As(err, &ae) {
-		if h := ae.Hint(); h != "" {
-			return h + " (" + ae.Error() + ")"
-		}
+		return ae.Explain()
 	}
 	return err.Error()
 }
@@ -666,7 +664,7 @@ func (m *WabaManager) Create(ctx context.Context, cfg wabaConfig) (*WabaSession,
 	s := newWabaSession(m, cfg)
 	if err := s.validate(ctx); err != nil {
 		s.shutdown()
-		return nil, fmt.Errorf("falha ao validar o token: %s", explainGraphErr(err))
+		return nil, errors.New(explainGraphErr(err))
 	}
 	if err := m.store.upsert(ctx, s.config()); err != nil {
 		s.shutdown()

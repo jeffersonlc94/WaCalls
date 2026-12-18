@@ -121,28 +121,6 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("graph api %d (code %d): %s", e.Status, e.Code, msg)
 }
 
-// Hint returns a human explanation for known calling error codes.
-func (e *APIError) Hint() string {
-	switch e.Code {
-	case ErrCodeNoCallPermission:
-		return "este usuário não deu permissão de ligação: envie um pedido de permissão antes"
-	case ErrCodeAlreadyPermitted:
-		return "este cliente já deu permissão de ligação"
-	case ErrCodeCallLimit:
-		return "limite de ligações feitas pela empresa atingido neste número"
-	case ErrCodeNotEligible:
-		return "este número não pode fazer ligações pela empresa"
-	case ErrCodeAppTooOld:
-		return "a versão do WhatsApp do usuário não suporta ligações"
-	case 190:
-		return "token de acesso inválido ou expirado"
-	}
-	if strings.Contains(e.Message, "SIP enabled") {
-		return "este número está conectado a outro provedor por SIP: veja qual é e desative na aba Ligações do painel da API oficial"
-	}
-	return ""
-}
-
 func (c *Client) endpoint(path string) string {
 	return strings.TrimRight(c.BaseURL, "/") + "/" + c.Version + "/" + strings.TrimLeft(path, "/")
 }

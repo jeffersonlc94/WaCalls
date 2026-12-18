@@ -276,7 +276,7 @@ func (s *server) handleSessionPair(w http.ResponseWriter, r *http.Request) {
 	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
 		// "Reactivate" for a Cloud API session re-validates the token.
 		if err := ws.validate(r.Context()); err != nil {
-			writeGraphErr(w, err)
+			s.writeGraphErr(w, r, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

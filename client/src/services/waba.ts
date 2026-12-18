@@ -1,5 +1,6 @@
 import { getClientId } from "@/lib/client-id";
 import { apiUrl, getApiKey } from "@/lib/auth";
+import { apiError } from "@/lib/errors";
 
 export type WabaConfigInput = {
   name: string;
@@ -56,15 +57,8 @@ const request = async <T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
-  let data: unknown = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {}
-  if (!r.ok) {
-    const msg = (data as { error?: string } | null)?.error ?? text ?? `${r.status}`;
-    throw new Error(msg);
-  }
-  return data as T;
+  if (!r.ok) throw apiError(r.status, text);
+  return (text ? JSON.parse(text) : null) as T;
 };
 
 export const createWabaSession = (cfg: WabaConfigInput) =>

@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { errorInfo, toastError } from "@/lib/errors";
 import { openAdaptiveCall } from "@/lib/webrtc";
 import { acceptCall, endCall } from "@/services/calls";
 import { registerOwnConnection, clearIncoming } from "@/stores/calls";
@@ -21,10 +21,10 @@ export const useAcceptCall = (micId: string | null) =>
       return res.call.callId;
     },
     onError: (e: Error) => {
-      if (e.message.includes("409")) {
+      if (errorInfo(e).status === 409) {
         clearIncoming();
         return;
       }
-      toast.error(e.message);
+      toastError(e);
     },
   });

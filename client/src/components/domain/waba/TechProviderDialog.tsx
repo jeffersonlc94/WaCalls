@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,7 +46,7 @@ export const TechProviderDialog = ({ open, onOpenChange }: { open: boolean; onOp
         setApp(a);
         setForm({ ...a, app_secret: "" });
       })
-      .catch((e) => toast.error((e as Error).message));
+      .catch((e) => toastError(e));
   }, [open]);
 
   const field = (k: keyof Form, label: string, hint?: string, extra: Record<string, unknown> = {}) => (
@@ -70,7 +71,7 @@ export const TechProviderDialog = ({ open, onOpenChange }: { open: boolean; onOp
       setForm({ ...a, app_secret: "" });
       toast.success("App de Tech Provider salvo");
     } catch (err) {
-      toast.error((err as Error).message);
+      toastError(err);
     } finally {
       setBusy(false);
     }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -49,17 +50,25 @@ func (s *server) wabaByID(w http.ResponseWriter, sid string) *WabaSession {
 	return ws
 }
 
-func writeGraphErr(w http.ResponseWriter, err error) {
+// writeGraphErr answers with an explanation for who uses the panel and logs what Meta said.
+func (s *server) writeGraphErr(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.Warn("waba request refused", "method", r.Method, "path", r.URL.Path, "err", err)
 	var ae *waba.APIError
-	if errors.As(err, &ae) {
+	var ne net.Error
+	switch {
+	case errors.As(err, &ae):
 		code := http.StatusBadGateway
 		if ae.Code == waba.ErrCodeNoCallPermission {
 			code = http.StatusForbidden
 		}
-		writeJSON(w, code, map[string]any{"error": explainGraphErr(err), "code": ae.Code})
-		return
+		writeJSON(w, code, map[string]any{"error": ae.Hint(), "code": ae.Code, "details": ae.Error()})
+	case errors.As(err, &ne):
+		writeJSON(w, http.StatusBadGateway, map[string]string{
+			"error": "Não foi possível falar com a Meta. Verifique a internet do servidor e tente de novo.", "details": err.Error(),
+		})
+	default:
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 	}
-	writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 }
 
 func mask(secret string) string {
@@ -82,7 +91,7 @@ func (s *server) publicConfig(c wabaConfig) map[string]any {
 	return map[string]any{
 		"app_mode": c.AppMode, "app_verify_token": app.VerifyToken, "public_url": app.PublicURL,
 		"session_verify_token": verify,
-		"id": c.ID, "name": c.Name, "phone_number_id": c.PhoneNumberID, "waba_id": c.WabaID,
+		"id":                   c.ID, "name": c.Name, "phone_number_id": c.PhoneNumberID, "waba_id": c.WabaID,
 		"access_token": mask(c.AccessToken), "app_secret": mask(c.AppSecret),
 		"has_app_secret": hasSecret, "verify_token": c.VerifyToken,
 		"graph_version": c.GraphVersion, "forward_url": c.ForwardURL, "display_phone": c.DisplayPhone,
@@ -135,7 +144,7 @@ func (s *server) handleWabaUpdate(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleWabaValidate(w http.ResponseWriter, r *http.Request) {
 	if ws := s.wabaByID(w, r.PathValue("sid")); ws != nil {
 		if err := ws.validate(r.Context()); err != nil {
-			writeGraphErr(w, err)
+			s.writeGraphErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"info": ws.info()})
@@ -148,7 +157,7 @@ func (s *server) handleWabaSettings(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		out, err := ws.graph().GetSettings(ctx)
 		if err != nil {
-			writeGraphErr(w, err)
+			s.writeGraphErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -164,7 +173,7 @@ func (s *server) handleWabaSIP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	sip, err := ws.graph().GetSIP(ctx)
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sip": sip})
@@ -179,13 +188,13 @@ func (s *server) handleWabaSIPDisable(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
 	defer cancel()
 	if err := ws.graph().DisableSIP(ctx); err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	s.log.Info("waba SIP disabled", "session", ws.id())
 	sip, err := ws.graph().GetSIP(ctx)
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sip": sip})
@@ -215,7 +224,7 @@ func (s *server) handleWabaCalling(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
 	defer cancel()
 	if err := ws.graph().UpdateCallingSettings(ctx, settings); err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "status": settings.Status})
@@ -235,7 +244,7 @@ func (s *server) handleWabaPermission(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	out, err := ws.graph().GetCallPermission(ctx, phone)
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -266,7 +275,7 @@ func (s *server) handleWabaPermissionRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"message_id": id})
@@ -442,7 +451,7 @@ func (s *server) wabaStartCall(ws *WabaSession, w http.ResponseWriter, r *http.R
 	}
 	c, err := ws.startOutgoing(r.Context(), normalizePhone(body.Phone))
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	s.broker.upsertCall(CallRecord{
@@ -510,7 +519,7 @@ func (s *server) wabaAccept(ws *WabaSession, w http.ResponseWriter, r *http.Requ
 	}
 	s.broker.emitIncomingClaimed(ws.id(), id, owner)
 	if err := ws.acceptIncoming(r.Context(), id); err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"call": map[string]string{"callId": id}})
@@ -595,7 +604,7 @@ func (s *server) handleWabaEmbeddedSignup(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	token, err := waba.ExchangeCode(ctx, s.waba.graphBaseURL, app.GraphVersion, app.AppID, app.AppSecret, body.Code)
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	cfg := wabaConfig{
@@ -635,7 +644,7 @@ func (s *server) handleWabaSubscribe(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
 	defer cancel()
 	if err := ws.graph().SubscribeApp(ctx, cfg.WabaID); err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
@@ -653,7 +662,7 @@ func (s *server) handleWabaWebhookRoute(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	route, err := ws.graph().GetWebhookRoute(ctx)
 	if err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, route)
@@ -685,7 +694,7 @@ func (s *server) handleWabaWebhookOverride(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
 	defer cancel()
 	if err := ws.graph().SetWebhookOverride(ctx, callback, cfg.VerifyToken); err != nil {
-		writeGraphErr(w, err)
+		s.writeGraphErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "callback_url": callback})

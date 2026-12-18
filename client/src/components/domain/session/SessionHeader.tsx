@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Loader2, Power, QrCode } from "lucide-react";
-import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { logoutSession, pairSession } from "@/services/sessions";
@@ -29,7 +29,7 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
     try {
       await fn();
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     } finally {
       setBusy(false);
     }

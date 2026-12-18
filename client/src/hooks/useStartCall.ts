@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import { openAdaptiveCall } from "@/lib/webrtc";
 import { startCall } from "@/services/calls";
 import { registerOwnConnection } from "@/stores/calls";
@@ -12,12 +12,5 @@ export const useStartCall = (sid: string, micId: string | null) =>
       registerOwnConnection(call.callId, conn);
       return call.callId;
     },
-    onError: (e: Error) => {
-      const m = e.message;
-      if (m.includes("429")) toast.error("Limit reached: max concurrent calls.");
-      else if (m.includes("503")) toast.error("WhatsApp not paired.");
-      else if (m.includes("403") && m.includes("permission"))
-        toast.error("Este contato ainda não deu permissão de ligação. Envie um pedido de permissão pelo painel da API oficial.");
-      else toast.error(m);
-    },
+    onError: toastError,
   });

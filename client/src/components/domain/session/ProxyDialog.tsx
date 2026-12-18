@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Network, Plug, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import {
   Dialog,
   DialogContent,
@@ -88,7 +89,7 @@ export const ProxyDialog = ({ sid, proxy }: Props) => {
         toast.error(proxyErrorLabel(res.errorCategory));
       }
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     } finally {
       setTesting(false);
     }
@@ -101,7 +102,7 @@ export const ProxyDialog = ({ sid, proxy }: Props) => {
       toast.success("Configuração de proxy salva. A sessão será reconectada.");
       setOpen(false);
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     } finally {
       setSaving(false);
     }

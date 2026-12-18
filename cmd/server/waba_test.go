@@ -486,3 +486,41 @@ func TestWabaPermissionRequestAlreadyPermitted(t *testing.T) {
 		}
 	}
 }
+
+// The panel gets an explanation plus Meta's code; the raw text stays apart in details.
+func TestWabaErrorsAreExplained(t *testing.T) {
+	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/PNID/messages") {
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"error":{"message":"(#131005) Access denied","type":"OAuthException","code":131005}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"PNID","display_phone_number":"+1 555 000 1111","verified_name":"Acme"}`))
+	}))
+	s := newWabaTestServer(t, graph.URL)
+	ws, err := s.waba.Create(context.Background(), wabaConfig{Name: "A", PhoneNumberID: "PNID", AccessToken: "TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.wabaRoutes(mux)
+	ask := func() (out struct {
+		Error, Details string
+		Code           int
+	}) {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/waba/sessions/"+ws.id()+"/permission-request", strings.NewReader(`{"phone":"5511999990000"}`)))
+		if rec.Code != http.StatusBadGateway {
+			t.Errorf("status = %d", rec.Code)
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	if got := ask(); got.Code != 131005 || !strings.Contains(got.Error, "não tem permissão") || strings.Contains(got.Error, "Access denied") || !strings.Contains(got.Details, "Access denied") {
+		t.Errorf("refused by Meta: %+v", got)
+	}
+	graph.Close()
+	if got := ask(); !strings.Contains(got.Error, "falar com a Meta") || got.Details == "" {
+		t.Errorf("Meta unreachable: %+v", got)
+	}
+}
