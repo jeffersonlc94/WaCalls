@@ -324,6 +324,7 @@ to disable) and `-waba-public-ip` for 1:1 NAT hosts (cloud VMs).
 | `GET/PUT` | `/api/waba/app` | Tech Provider app settings (secret masked) |
 | `POST` | `/api/waba/embedded-signup` | Finish Embedded Signup (`{ code, waba_id, phone_number_id, name, pin? }`) |
 | `POST` | `/api/waba/sessions/{sid}/subscribe` | Subscribe the app to the session's WABA |
+| `GET` | `/api/waba/sessions/{sid}/webhook-route` | Callback URL in effect for this number (`{ source: phone_number \| waba \| app, url }`) |
 | `POST` | `/api/waba/sessions/{sid}/webhook-override` | Route this number's webhooks to WaCalls (`{ remove? , callback_url? }`) |
 | `GET/POST` | `/webhook/waba[/{sid}]` | Meta webhook (verification + events) |
 

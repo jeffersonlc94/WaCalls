@@ -1,6 +1,9 @@
 package waba
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -27,6 +30,30 @@ func TestParseWebhookToleratesUnexpectedTypes(t *testing.T) {
 	for _, bad := range []string{"", "{", "[]", `"x"`} {
 		if _, _, err := ParseWebhook([]byte(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestGetWebhookRoutePrecedence(t *testing.T) {
+	for body, want := range map[string]WebhookRoute{
+		`{"phone_number":"https://p","whatsapp_business_account":"https://w","application":"https://a"}`: {"phone_number", "https://p"},
+		`{"whatsapp_business_account":"https://w","application":"https://a"}`:                            {"waba", "https://w"},
+		`{"phone_number":"","application":"https://a"}`:                                                  {"app", "https://a"},
+		`{}`: {"app", ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/PNID") || r.URL.Query().Get("fields") != "webhook_configuration" {
+				w.WriteHeader(404)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"PNID","webhook_configuration":` + body + `}`))
+		}))
+		c := NewClient("PNID", "TOKEN", "v24.0")
+		c.BaseURL = srv.URL
+		got, err := c.GetWebhookRoute(context.Background())
+		srv.Close()
+		if err != nil || got != want {
+			t.Errorf("%s: got %+v, %v", body, got, err)
 		}
 	}
 }

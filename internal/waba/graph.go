@@ -455,6 +455,35 @@ func (c *Client) RegisterPhone(ctx context.Context, pin string) error {
 	}, nil)
 }
 
+// WebhookRoute tells where Meta delivers this number's webhooks. Meta uses the
+// number's own URL first, then the WhatsApp Business Account's, then the app's.
+type WebhookRoute struct {
+	Source string `json:"source"` // phone_number | waba | app
+	URL    string `json:"url"`
+}
+
+// GetWebhookRoute reads the callback URL currently in effect for the number.
+func (c *Client) GetWebhookRoute(ctx context.Context) (WebhookRoute, error) {
+	var out struct {
+		Config struct {
+			PhoneNumber string `json:"phone_number"`
+			WABA        string `json:"whatsapp_business_account"`
+			Application string `json:"application"`
+		} `json:"webhook_configuration"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.PhoneNumberID+"?fields=webhook_configuration", nil, &out); err != nil {
+		return WebhookRoute{}, err
+	}
+	switch cfg := out.Config; {
+	case cfg.PhoneNumber != "":
+		return WebhookRoute{Source: "phone_number", URL: cfg.PhoneNumber}, nil
+	case cfg.WABA != "":
+		return WebhookRoute{Source: "waba", URL: cfg.WABA}, nil
+	default:
+		return WebhookRoute{Source: "app", URL: cfg.Application}, nil
+	}
+}
+
 // SetWebhookOverride routes this phone number's webhooks to callbackURL instead of
 // the app's default callback (Meta verifies it with verifyToken). An empty
 // callbackURL removes the override.

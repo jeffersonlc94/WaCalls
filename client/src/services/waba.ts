@@ -118,6 +118,12 @@ export const finishEmbeddedSignup = (body: {
 
 export const subscribeWabaApp = (sid: string) => request("POST", `/api/waba/sessions/${sid}/subscribe`);
 
+/** Where Meta currently delivers the number's webhooks. */
+export type WebhookRoute = { source: "phone_number" | "waba" | "app"; url: string };
+
+export const getWebhookRoute = (sid: string) =>
+  request<WebhookRoute>("GET", `/api/waba/sessions/${sid}/webhook-route`);
+
 export const setWebhookOverride = (sid: string, remove = false, callback_url?: string) =>
   request<{ success: boolean; callback_url: string }>("POST", `/api/waba/sessions/${sid}/webhook-override`, {
     remove,

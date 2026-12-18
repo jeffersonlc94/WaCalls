@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, CircleHelp, Copy, Loader2, PhoneCall, RefreshCw, Save, ShieldCheck, Unplug } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CircleHelp, Copy, Eye, EyeOff, Loader2, PhoneCall, RefreshCw, Save, ShieldCheck, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,7 @@ import {
   getCallPermission,
   getWabaSession,
   getWabaSip,
+  getWebhookRoute,
   sendPermissionRequest,
   setWabaCalling,
   setWebhookOverride,
@@ -27,6 +28,7 @@ import {
   updateWabaSession,
   type SipSettings,
   type WabaConfig,
+  type WebhookRoute,
 } from "@/services/waba";
 import type { SessionInfo } from "@/types/session";
 import { getApiBase } from "@/lib/auth";
@@ -65,17 +67,34 @@ const permLabels: Record<string, string> = {
 
 type Confirm = { title: string; description: string; confirmLabel: string; action: () => void };
 
-const CopyRow = ({ label, value }: { label: string; value: string }) => (
-  <div className="space-y-1">
-    <p className="text-xs text-muted-foreground">{label}</p>
-    <div className="flex items-center gap-2">
-      <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 text-xs">{value}</code>
-      <Button type="button" variant="outline" size="icon" onClick={() => copy(value)} aria-label={`Copiar ${label}`}>
-        <Copy className="h-4 w-4" />
-      </Button>
+/** Value with a copy button; a secret one stays hidden until the eye is clicked. */
+const CopyRow = ({ label, value, secret }: { label: string; value: string; secret?: boolean }) => {
+  const [shown, setShown] = useState(!secret);
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 text-xs">
+          {shown ? value : "••••••••••••••••"}
+        </code>
+        {secret && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={() => setShown((v) => !v)}
+            aria-label={shown ? `Ocultar ${label}` : `Ver ${label}`}
+          >
+            {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </Button>
+        )}
+        <Button type="button" variant="outline" size="icon" onClick={() => copy(value)} aria-label={`Copiar ${label}`}>
+          <Copy className="h-4 w-4" />
+        </Button>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 /** Management panel for an official WhatsApp Cloud API (WABA) session. */
 export const WabaPanel = ({ session }: { session: SessionInfo }) => {
@@ -118,6 +137,32 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
       alive = false;
     };
   }, [open, tab, session.id, session.state]);
+
+  const [route, setRoute] = useState<WebhookRoute | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || tab !== "webhook") return;
+    let alive = true;
+    setRoute(null);
+    setRouteError(null);
+    getWebhookRoute(session.id)
+      .then((r) => alive && setRoute(r))
+      .catch((e) => alive && setRouteError((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [open, tab, session.id, session.state]);
+
+  const loadRoute = async () => {
+    try {
+      setRoute(await getWebhookRoute(session.id));
+      setRouteError(null);
+    } catch (e) {
+      setRoute(null);
+      setRouteError((e as Error).message);
+    }
+  };
 
   const loadSip = async (): Promise<SipSettings> => {
     const s = await getWabaSip(session.id);
@@ -177,6 +222,18 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
   const origin = (cfg?.public_url || getApiBase() || window.location.origin).replace(/\/$/, "");
   const webhookUrl = cfg ? `${origin}${cfg.webhook_path}` : "";
   const provider = cfg?.app_mode === "provider";
+  const toWaCalls = !!route && route.url.startsWith(`${origin}/webhook/waba`);
+  const usingOverride = toWaCalls && route?.source === "phone_number";
+  const usingDefault = route?.source === "app";
+  const routeLabel = !route
+    ? ""
+    : toWaCalls
+      ? "WaCalls"
+      : route.source === "app"
+        ? "Padrão do app"
+        : route.source === "waba"
+          ? "Endereço da conta (WABA)"
+          : "Outro endereço";
 
   return (
     <Card className="mx-auto max-w-3xl">
@@ -224,6 +281,39 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
           </div>
           {tab === "webhook" && (
           <section className="space-y-3">
+            <div className="space-y-1 rounded-md border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  Webhook em uso agora
+                  {route && <Badge variant={toWaCalls ? "success" : "outline"}>{routeLabel}</Badge>}
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  disabled={!!busy}
+                  aria-label="Atualizar webhook em uso"
+                  onClick={() => run("route", loadRoute)}
+                >
+                  <RefreshCw className="h-4 w-4" />
+                </Button>
+              </div>
+              {routeError ? (
+                <p className="text-xs text-destructive">{routeError}</p>
+              ) : !route ? (
+                <p className="text-xs text-muted-foreground">Consultando a Meta…</p>
+              ) : (
+                <>
+                  <code className="block break-all text-xs text-muted-foreground">{route.url || "Nenhum endereço configurado"}</code>
+                  {!toWaCalls && (
+                    <p className="text-xs text-amber-600">
+                      {route.source === "phone_number" && route.url.includes("/webhook/waba")
+                        ? "Este número aponta para um endereço diferente do atual. Se o endereço do WaCalls mudou, redirecione de novo."
+                        : "A Meta não envia os eventos direto para o WaCalls. As ligações só tocam aqui se esse endereço repassar os webhooks."}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
             {provider ? (
               <>
                 <p className="text-xs text-muted-foreground">
@@ -235,6 +325,8 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                   <div className="flex items-center">
                     <Button
                       size="sm"
+                      variant={usingOverride ? "default" : "outline"}
+                      aria-pressed={usingOverride}
                       disabled={!!busy}
                       onClick={() =>
                         setConfirm({
@@ -246,19 +338,21 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                             run("override", async () => {
                               const r = await setWebhookOverride(session.id);
                               toast.success(`Os webhooks deste número agora vão para ${r.callback_url}`);
+                              await loadRoute();
                             }),
                         })
                       }
                     >
-                      {busy === "override" && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Redirecionar webhooks deste número para o WaCalls
+                      {busy === "override" ? <Loader2 className="h-4 w-4 animate-spin" /> : usingOverride && <Check className="h-4 w-4" />}
+                      Redirecionar webhooks deste número para o WaCalls{usingOverride && " (em uso)"}
                     </Button>
                     <HelpTip text="Faz só este número enviar os webhooks para o WaCalls, em vez da URL padrão do seu app na Meta. Necessário para as ligações deste número tocarem aqui." />
                   </div>
                   <div className="flex items-center">
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant={usingDefault ? "default" : "outline"}
+                      aria-pressed={usingDefault}
                       disabled={!!busy}
                       onClick={() =>
                         setConfirm({
@@ -270,12 +364,13 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                             run("unoverride", async () => {
                               await setWebhookOverride(session.id, true);
                               toast.success("Número voltou para o webhook padrão do app");
+                              await loadRoute();
                             }),
                         })
                       }
                     >
-                      {busy === "unoverride" && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Usar padrão do app
+                      {busy === "unoverride" ? <Loader2 className="h-4 w-4 animate-spin" /> : usingDefault && <Check className="h-4 w-4" />}
+                      Usar padrão do app{usingDefault && " (em uso)"}
                     </Button>
                     <HelpTip text="Desfaz o redirecionamento. O número volta a mandar os webhooks direto para a URL do seu app na Meta (por exemplo, a sua plataforma), e o WaCalls para de receber as ligações dele." />
                   </div>
@@ -311,7 +406,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                   </div>
                 </div>
                 <CopyRow label="URL de callback própria deste número" value={webhookUrl} />
-                <CopyRow label="Token de verificação / X-WaCalls-Token" value={cfg.verify_token} />
+                <CopyRow label="Token de verificação / X-WaCalls-Token" value={cfg.verify_token} secret />
                 {!cfg.has_app_secret && (
                   <p className="text-xs text-amber-600">O app de Tech Provider não tem app secret: as assinaturas não são verificadas.</p>
                 )}
@@ -326,7 +421,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                 </p>
                 <CopyRow label="URL de callback (este número)" value={webhookUrl} />
                 <CopyRow label="URL de callback (todos os números, separados por phone_number_id)" value={`${origin}/webhook/waba`} />
-                <CopyRow label="Token de verificação / X-WaCalls-Token" value={cfg.verify_token} />
+                <CopyRow label="Token de verificação / X-WaCalls-Token" value={cfg.verify_token} secret />
                 {!cfg.has_app_secret && (
                   <p className="text-xs text-amber-600">
                     Sem app secret: webhooks sem assinatura são aceitos. Informe-o para validar as assinaturas da Meta.
@@ -388,6 +483,15 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                   <RefreshCw className="h-4 w-4" />
                 </Button>
               </div>
+              {sip && !sipError && (
+                <div className="flex items-center gap-1 text-sm">
+                  Formato do áudio
+                  <HelpTip text="O WaCalls só funciona com DTLS, o padrão da Meta. SDES é usado por provedores SIP: com ele, as ligações caem e não tocam aqui." />
+                  <Badge variant={sip.key_exchange === "DTLS" ? "success" : "destructive"}>
+                    {sip.key_exchange === "DTLS" ? "DTLS · compatível" : `${sip.key_exchange} · não funciona no WaCalls`}
+                  </Badge>
+                </div>
+              )}
               {sipError ? (
                 <p className="text-xs text-destructive">{sipError}</p>
               ) : !sip ? (

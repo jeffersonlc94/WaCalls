@@ -20,6 +20,7 @@ func (s *server) wabaRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/waba/app", s.handleWabaAppPut)
 	mux.HandleFunc("POST /api/waba/embedded-signup", s.handleWabaEmbeddedSignup)
 	mux.HandleFunc("POST /api/waba/sessions/{sid}/subscribe", s.handleWabaSubscribe)
+	mux.HandleFunc("GET /api/waba/sessions/{sid}/webhook-route", s.handleWabaWebhookRoute)
 	mux.HandleFunc("POST /api/waba/sessions/{sid}/webhook-override", s.handleWabaWebhookOverride)
 	mux.HandleFunc("POST /api/waba/sessions", s.handleWabaCreate)
 	mux.HandleFunc("GET /api/waba/sessions/{sid}", s.handleWabaGet)
@@ -643,6 +644,21 @@ func (s *server) handleWabaSubscribe(w http.ResponseWriter, r *http.Request) {
 // handleWabaWebhookOverride points this number's webhooks at WaCalls (or back to
 // the app default with {"remove": true}), leaving the app's main webhook URL
 // with the Tech Provider platform.
+func (s *server) handleWabaWebhookRoute(w http.ResponseWriter, r *http.Request) {
+	ws := s.wabaByID(w, r.PathValue("sid"))
+	if ws == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
+	defer cancel()
+	route, err := ws.graph().GetWebhookRoute(ctx)
+	if err != nil {
+		writeGraphErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, route)
+}
+
 func (s *server) handleWabaWebhookOverride(w http.ResponseWriter, r *http.Request) {
 	ws := s.wabaByID(w, r.PathValue("sid"))
 	if ws == nil {
