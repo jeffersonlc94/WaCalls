@@ -37,3 +37,8 @@ Thumbs.db
 *~
 !native/
 !native/*.dll
+
+# local environment (docker compose variables, secrets)
+.env
+.env.*
+!.env.example

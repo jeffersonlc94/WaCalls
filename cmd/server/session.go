@@ -356,7 +356,7 @@ func (s *Session) info() SessionInfo {
 	s.proxyMu.RLock()
 	proxy := s.proxyInfo
 	s.proxyMu.RUnlock()
-	return SessionInfo{ID: s.id, Name: s.name, JID: jid, State: a.State, Paired: a.Paired || jid != "", Proxy: proxy}
+	return SessionInfo{ID: s.id, Name: s.name, JID: jid, State: a.State, Paired: a.Paired || jid != "", Proxy: proxy, Kind: "qr"}
 }
 
 // setProxyInfo atualiza o cache mascarado de proxy exibido em info(). Recebe a

@@ -19,6 +19,9 @@ import (
 var (
 	browserAPIOnce sync.Once
 	browserAPI     *webrtc.API
+	// browserSE são os ajustes de rede usados em browserAPI (IP anunciado e porta
+	// fixa), reaproveitados na perna do navegador das chamadas da API oficial.
+	browserSE webrtc.SettingEngine
 )
 
 // isPrivateIP retorna true se o IP for RFC1918 / loopback / link-local.
@@ -154,9 +157,16 @@ func getBrowserAPI(log *slog.Logger) *webrtc.API {
 			log.Error("browser webrtc: ice-tcp bind failed", "port", udpPort, "err", terr)
 		}
 
+		browserSE = se
 		browserAPI = webrtc.NewAPI(webrtc.WithSettingEngine(se))
 	})
 	return browserAPI
+}
+
+// browserSettings devolve os ajustes de rede da perna do navegador.
+func browserSettings(log *slog.Logger) webrtc.SettingEngine {
+	getBrowserAPI(log)
+	return browserSE
 }
 
 // pcmChannelLabel is the data channel the browser opens to carry raw 16 kHz mono

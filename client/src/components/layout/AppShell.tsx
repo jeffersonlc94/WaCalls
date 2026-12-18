@@ -1,17 +1,25 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Menu, PhoneCall, BookOpen, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isAuthed, clearAuth } from "@/lib/auth";
+import { apiUrl, isAuthed, clearAuth } from "@/lib/auth";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Sidebar } from "./Sidebar";
 import { ThemeToggle } from "./ThemeToggle";
 
 export const AppShell = ({ children }: { children: ReactNode }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [version, setVersion] = useState("");
+
+  useEffect(() => {
+    fetch(apiUrl("/healthz"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { version?: string } | null) => setVersion(d?.version ?? ""))
+      .catch(() => {});
+  }, []);
 
   return (
-      <div className="flex min-h-screen flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b bg-background/80 px-4 py-3 backdrop-blur sm:px-6">
+      <div className="flex h-screen flex-col overflow-hidden">
+        <header className="z-30 flex shrink-0 items-center justify-between border-b bg-background/80 px-4 py-3 backdrop-blur sm:px-6">
           <div className="flex items-center gap-2">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
@@ -28,6 +36,14 @@ export const AppShell = ({ children }: { children: ReactNode }) => {
             <PhoneCall className="h-4 w-4" />
           </span>
             <span className="text-lg font-semibold tracking-tight">WaCalls</span>
+            {version && (
+              <span
+                className="rounded-md border px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+                title="Versão do WaCalls"
+              >
+                {version.startsWith("v") ? version : `v${version}`}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" asChild>
@@ -52,11 +68,11 @@ export const AppShell = ({ children }: { children: ReactNode }) => {
             )}
           </div>
         </header>
-        <div className="flex flex-1">
-          <aside className="hidden w-64 shrink-0 border-r md:block">
+        <div className="flex min-h-0 flex-1">
+          <aside className="hidden w-64 shrink-0 overflow-hidden border-r md:block">
             <Sidebar />
           </aside>
-          <main className="flex-1 px-4 py-6 sm:px-6">{children}</main>
+          <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">{children}</main>
         </div>
       </div>
   );

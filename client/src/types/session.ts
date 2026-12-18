@@ -9,4 +9,7 @@ export type SessionInfo = {
   state: SessionState;
   paired: boolean;
   proxy?: ProxyInfo;
+  /** "qr" = linked device (QR code), "waba" = official WhatsApp Cloud API. */
+  kind?: "qr" | "waba";
+  error?: string;
 };

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { toast } from "sonner";
 import { eventStream, type BrokerEvent } from "@/lib/event-stream";
 import { getClientId } from "@/lib/client-id";
 import { listSessions } from "@/services/sessions";
@@ -39,6 +40,10 @@ export const ensureSessionsWired = (): void => {
       });
     } else if (ev.type === "session-qr") {
       useSessions.setState((s) => ({ qrs: { ...s.qrs, [ev.sessionId]: ev.qr } }));
+    } else if (ev.type === "waba-permission") {
+      const msg = `Permissão de ligação de +${ev.phone}: ${ev.response === "accept" ? "aceita" : "recusada"}${ev.permanent ? " (permanente)" : ""}`;
+      if (ev.response === "accept") toast.success(msg);
+      else toast.warning(msg);
     } else if (ev.type === "auth-state") {
       useSessions.setState((s) => {
         const sessions = s.sessions.map((x) =>

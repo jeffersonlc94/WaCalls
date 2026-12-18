@@ -45,6 +45,14 @@ func envDuration(key string, def time.Duration) time.Duration {
 	return def
 }
 
+// envString lê um texto de uma variável de ambiente (com valor padrão).
+func envString(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return def
+}
+
 func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	dbPath := flag.String("db", "wacalls.db", "SQLite session database path")
@@ -55,6 +63,9 @@ func main() {
 	record := flag.Bool("record", envBool("WACALLS_RECORD", true), "record calls (set -record=false to disable)")
 	recordDir := flag.String("record-dir", os.Getenv("WACALLS_RECORD_DIR"), "directory for call recordings (default: <db dir>/recordings)")
 	recordTTL := flag.Duration("record-ttl", envDuration("WACALLS_RECORD_TTL", 60*time.Minute), "recording retention before automatic deletion")
+	wabaSTUN := flag.String("waba-stun", envString("WACALLS_WABA_STUN", "stun:stun.l.google.com:19302"), "comma-separated STUN/TURN URLs for the WhatsApp Cloud API media leg (empty = none)")
+	wabaPublicIP := flag.String("waba-public-ip", os.Getenv("WACALLS_WABA_PUBLIC_IP"), "comma-separated public IPs announced on the Cloud API media leg (1:1 NAT, e.g. cloud VM)")
+	wabaPorts := flag.String("waba-ports", os.Getenv("WACALLS_WABA_PORTS"), "UDP port range for the Cloud API media leg, e.g. 40000-40100 (empty = any)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -67,7 +78,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	srv, err := newServer(ctx, *dbPath, *staticDir, *maxCalls, parseWAVersionURLs(*waVersionURLs), recordConfig{enabled: *record, dir: *recordDir, ttl: *recordTTL}, log)
+	srv, err := newServer(ctx, *dbPath, *staticDir, *maxCalls, parseWAVersionURLs(*waVersionURLs), recordConfig{enabled: *record, dir: *recordDir, ttl: *recordTTL}, wabaRelayConfig(*wabaSTUN, *wabaPublicIP, *wabaPorts, log), log)
 	if err != nil {
 		log.Error("startup failed", "err", err)
 		os.Exit(1)
@@ -77,9 +88,14 @@ func main() {
 		defer srv.recordings.Close()
 	}
 	defer srv.sessions.disconnectAll()
+	defer srv.waba.shutdownAll()
 
 	if err := srv.sessions.Restore(ctx); err != nil {
 		log.Error("session restore failed", "err", err)
+		os.Exit(1)
+	}
+	if err := srv.waba.Restore(ctx); err != nil {
+		log.Error("waba session restore failed", "err", err)
 		os.Exit(1)
 	}
 

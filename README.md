@@ -44,6 +44,19 @@ concurrent 1:1 calls** at once — one per browser operator — routed independe
 > stanza to the caller. This allows other devices linked to the same WhatsApp account
 > (e.g., the phone) to continue ringing and accept the call normally.
 
+### Two ways to connect a number
+
+| | QR code (linked device) | Official API (WABA / Cloud API) |
+|---|---|---|
+| Pairing | Scan a QR in WhatsApp → Linked devices | Phone number ID + access token |
+| Signaling | `<call>` stanzas over whatsmeow | Graph API `POST /{phone-number-id}/calls` + `calls` webhook |
+| Media | MLow over WhatsApp SRTP relays | WebRTC (ICE + DTLS-SRTP, Opus) relayed by the server |
+| Outgoing calls | Any number | Needs the user's call permission |
+
+Both kinds live side by side in the same sidebar, share the dialer, incoming-call modal,
+call cards, history and the same `/api/sessions/{sid}/calls/...` routes.
+See [Official WhatsApp Cloud API (WABA)](#official-whatsapp-cloud-api-waba).
+
 ---
 
 ## Architecture
@@ -208,6 +221,115 @@ The lookup is scoped by `(sid, callId)`, so a recording can only be fetched
 under the session that produced it. Like the rest of the API, there is no
 per-user authorization — anyone with the API key can download.
 
+## Official WhatsApp Cloud API (WABA)
+
+A Cloud API session connects a WhatsApp Business number through Meta's official
+[Calling API](https://developers.facebook.com/docs/whatsapp/cloud-api/calling) using a
+token, instead of a QR code. In the UI: **Official API (WABA)** in the sidebar.
+
+```
+WhatsApp user ⇄ Meta (WebRTC, Opus) ⇄ WaCalls server (pion relay) ⇄ browser operator (WebRTC, Opus)
+                  ▲                         │
+  calls webhook ──┘                         └── Graph API: connect / pre_accept / accept / reject / terminate
+```
+
+The server keeps the Meta media leg itself and forwards Opus RTP to the operator's
+browser without transcoding, so the browser never talks to Meta directly.
+
+**Incoming (user-initiated) call:** the `calls` webhook brings `event: connect` with an
+SDP offer → WaCalls answers it, sends `pre_accept` at once and rings the operators →
+on *Accept* it sends `accept` (same SDP) and starts forwarding the microphone →
+`event: terminate` (or *End call* → `terminate`) closes it.
+
+**Outgoing (business-initiated) call:** WaCalls creates an SDP offer and sends
+`connect` → the `calls` webhook returns the SDP answer → `statuses` `RINGING` /
+`ACCEPTED` / `REJECTED` drive the call card. The user must have granted call
+permission (send a request from the panel; error `138006` means no permission).
+
+### Setup
+
+1. In Meta's App dashboard, have a Cloud API number with a system-user token
+   (`whatsapp_business_messaging`, plus `whatsapp_business_management` for settings).
+2. In WaCalls: **Official API (WABA)** → phone number ID, token, app secret.
+   The token is validated against the Graph API before the account is saved.
+3. Webhook: in *WhatsApp → Configuration* set the callback URL shown in the panel
+   (`https://<your-host>/webhook/waba/<sid>`, or `/webhook/waba` for all numbers routed
+   by `phone_number_id`) and its verify token, then subscribe to **`calls`** (and
+   `messages` for call-permission replies). Meta needs a public HTTPS URL: put WaCalls
+   behind a reverse proxy/tunnel.
+4. Panel → **Enable calling** (`POST /{phone-number-id}/settings`).
+
+### Tech Provider mode (one app, many clients)
+
+When you are a Meta **Tech Provider** and clients connect their numbers through *your*
+app, choose **My Tech Provider app** in *New session · Official API*:
+
+- Configure the app once (building icon next to the button): App ID, App secret,
+  Embedded Signup configuration ID, public URL and verify token. The app secret
+  verifies the signature of every client's webhook.
+- **Embedded Signup** (*Connect with Facebook*): the client logs in, picks their WABA and
+  number; WaCalls exchanges the code for the client's business token
+  (`/oauth/access_token`), subscribes your app to the WABA (`/{waba-id}/subscribed_apps`)
+  and, with a PIN, registers the number (`/{phone-number-id}/register`). The page's
+  domain must be in the app's *Allowed domains for the JavaScript SDK* (HTTPS).
+- **Already onboarded** numbers: paste the phone number ID and the token your platform has.
+- Webhooks: point the app webhook to `https://<public-url>/webhook/waba` (routed by
+  `phone_number_id`) and set *Forward webhooks to* your platform — numbers without a
+  WaCalls session are relayed too. Or keep the app webhook on your platform and use
+  *Route this number's webhooks to WaCalls* in a session panel (phone-number
+  `webhook_configuration.override_callback_uri`).
+
+**Client's own app** keeps the per-session token + app secret flow described above.
+
+### When another system already receives your webhooks
+
+Meta allows one webhook URL per app. Either:
+
+- **WaCalls first:** point Meta at WaCalls and set **Forward webhooks to** — WaCalls
+  relays every raw payload (with its `X-Hub-Signature-256`) to your system; or
+- **Your system first:** keep Meta pointed at your system and have it POST the raw
+  payload of the `calls` field (and permission replies) to
+  `/webhook/waba/<sid>` with header `X-WaCalls-Token: <verify token>`, or forward
+  Meta's original signature header.
+
+Webhook auth: a valid Meta signature (when the app secret is set) **or** the session's
+verify token in `X-WaCalls-Token` / `?token=`. Without an app secret unsigned payloads are
+accepted — only for trusted networks.
+
+### Limits
+
+Cloud API calls use an Opus audio track over WebRTC. Hold, transfer, pickup, recording and
+the WebSocket transport work only on QR sessions; those routes answer `501` here.
+
+### Media / NAT
+
+The Meta leg is a full ICE agent; Meta's side is reachable publicly, so outbound
+connectivity is enough in most networks. Flags: `-waba-stun` (default Google STUN, empty
+to disable) and `-waba-public-ip` for 1:1 NAT hosts (cloud VMs).
+
+### WABA API
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/waba/sessions` | Create a Cloud API session (`{ name, phone_number_id, access_token, app_secret?, verify_token?, waba_id?, graph_version?, forward_url? }`) |
+| `GET` | `/api/waba/sessions/{sid}` | Config (secrets masked) and webhook path |
+| `PUT` | `/api/waba/sessions/{sid}` | Update config (empty token/secret = keep) |
+| `POST` | `/api/waba/sessions/{sid}/validate` | Re-validate the token |
+| `GET` | `/api/waba/sessions/{sid}/settings` | Phone number settings from Meta |
+| `POST` | `/api/waba/sessions/{sid}/calling` | Enable/disable calling (`{ enabled }`) |
+| `GET` | `/api/waba/sessions/{sid}/permission?phone=` | User call permission |
+| `POST` | `/api/waba/sessions/{sid}/permission-request` | Send `call_permission_request` (`{ phone, body }`) |
+| `GET/PUT` | `/api/waba/app` | Tech Provider app settings (secret masked) |
+| `POST` | `/api/waba/embedded-signup` | Finish Embedded Signup (`{ code, waba_id, phone_number_id, name, pin? }`) |
+| `POST` | `/api/waba/sessions/{sid}/subscribe` | Subscribe the app to the session's WABA |
+| `POST` | `/api/waba/sessions/{sid}/webhook-override` | Route this number's webhooks to WaCalls (`{ remove? , callback_url? }`) |
+| `GET/POST` | `/webhook/waba[/{sid}]` | Meta webhook (verification + events) |
+
+`DELETE /api/sessions/{sid}`, `logout` (drop calls, stop ringing) and `pair`
+(re-validate token) also work on Cloud API sessions.
+
+---
+
 ## Requirements
 
 - **Go 1.26+**
@@ -272,6 +394,9 @@ go run ./cmd/server -static client/dist -addr :8080
 | `-record-dir` | `<db dir>/recordings` | Directory for call recordings (also `WACALLS_RECORD_DIR`) |
 | `-record-ttl` | `60m` | Retention before each recording is deleted (also `WACALLS_RECORD_TTL`) |
 | `-wa-version-url` | WuzAPI sources | Comma-separated `waversion.json` sources (also `WACALLS_WA_VERSION_URL`) |
+| `-waba-stun` | Google STUN | STUN/TURN URLs for the Cloud API media leg (also `WACALLS_WABA_STUN`; empty = none) |
+| `-waba-public-ip` | — | Public IPs announced on the Cloud API media leg (also `WACALLS_WABA_PUBLIC_IP`) |
+| `-waba-ports` | any | UDP port range for the Cloud API media leg (also `WACALLS_WABA_PORTS`) |
 
 #### WhatsApp Web version
 
@@ -280,6 +405,21 @@ same sources used by WuzAPI and applies it with `store.SetWAVersion()`. The resu
 cached for 24h. The remote version is only applied when it is newer than the version
 embedded in whatsmeow; if every source fails, the embedded version is kept and the
 server logs a warning (a fetch failure never aborts startup or the connection).
+
+### Docker
+
+Put your settings in a `.env` file next to `docker-compose.yml` (it is git-ignored):
+
+```
+WACALLS_API_KEY=<a long random key>   # empty = a new key is generated and logged on each start
+WACALLS_PUBLIC_IP=auto                # 127.0.0.1 when testing on your own computer
+```
+
+```bash
+docker compose up -d --build                 # UI on http://localhost:8082
+docker compose --profile tunnel up -d        # + public HTTPS for /webhook/waba only
+docker compose logs tunnel                   # shows https://<random>.trycloudflare.com
+```
 
 ---
 
@@ -388,7 +528,9 @@ WACALLS_PROXY_NETTEST=1 WACALLS_TEST_PROXY_HTTP=http://user:pass@host:port \
 
 The API has **no authentication** — anyone with HTTP access can create accounts, place
 calls, and read history. **Run it only on a trusted LAN.** `wacalls.db` holds WhatsApp
-session credentials (secrets): **do not commit it** and keep it protected.
+session credentials (secrets) and Cloud API access tokens / app secrets: **do not commit it**
+and keep it protected. The `/webhook/waba` routes must be reachable by Meta (public HTTPS);
+expose only those paths, not `/api`.
 
 ---
 

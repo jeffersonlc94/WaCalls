@@ -28,6 +28,9 @@ type SessionManager struct {
 	// recordings é nil quando a gravação de chamadas está desativada.
 	recordings *recording.Store
 
+	// extraInfos appends sessions of other kinds (WABA) to the shared list.
+	extraInfos func() []SessionInfo
+
 	mu       sync.RWMutex
 	sessions map[string]*Session
 	order    []string
@@ -143,6 +146,9 @@ func (m *SessionManager) infos() []SessionInfo {
 	out := make([]SessionInfo, 0, len(ordered))
 	for _, s := range ordered {
 		out = append(out, s.info())
+	}
+	if m.extraInfos != nil {
+		out = append(out, m.extraInfos()...)
 	}
 	return out
 }

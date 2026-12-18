@@ -44,6 +44,9 @@ type SessionInfo struct {
 	State  string     `json:"state"`
 	Paired bool       `json:"paired"`
 	Proxy  *ProxyInfo `json:"proxy,omitempty"`
+	// Kind is "qr" (linked device via QR code) or "waba" (official Cloud API).
+	Kind  string `json:"kind"`
+	Error string `json:"error,omitempty"`
 }
 
 type subscriber struct {

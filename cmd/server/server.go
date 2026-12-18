@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wacalls/internal/voip/recording"
+	"wacalls/internal/waba"
 
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/store"
@@ -28,6 +29,7 @@ type recordConfig struct {
 type server struct {
 	broker    *Broker
 	sessions  *SessionManager
+	waba      *WabaManager
 	log       *slog.Logger
 	staticDir string
 	// apiKey é a WACALLS_API_KEY efetiva do processo; usada só para assinar os
@@ -47,7 +49,7 @@ func openDB(dbPath string) (*sql.DB, error) {
 	return db, nil
 }
 
-func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, waVersionURLs []string, rec recordConfig, log *slog.Logger) (*server, error) {
+func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, waVersionURLs []string, rec recordConfig, relayCfg waba.RelayConfig, log *slog.Logger) (*server, error) {
 	db, err := openDB(dbPath)
 	if err != nil {
 		return nil, err
@@ -85,5 +87,13 @@ func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, waVe
 	mgr := newSessionManager(ctx, container, broker, store, waLogger, log, maxCalls, newWAVersionResolver(log, waVersionURLs), recordings)
 	broker.SnapshotFn = mgr.snapshotEvents
 
-	return &server{broker: broker, sessions: mgr, log: log, staticDir: staticDir, recordings: recordings}, nil
+	wstore, err := newWabaStore(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	wmgr := newWabaManager(ctx, broker, wstore, log, maxCalls, relayCfg)
+	mgr.extraInfos = wmgr.infos
+	wmgr.notifyList = func() { broker.emitSessionList(mgr.infos()) }
+
+	return &server{broker: broker, sessions: mgr, waba: wmgr, log: log, staticDir: staticDir, recordings: recordings}, nil
 }

@@ -42,7 +42,7 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
           <Badge variant={statusVariant[session.state]}>{statusLabel[session.state]}</Badge>
         </div>
         <div className="flex items-center gap-2">
-          <ProxyDialog sid={session.id} proxy={session.proxy} />
+          {session.kind !== "waba" && <ProxyDialog sid={session.id} proxy={session.proxy} />}
           {session.paired}
           {session.paired ? (
               <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => logoutSession(session.id))}>
@@ -52,7 +52,7 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
           ) : (
               <Button size="sm" disabled={busy} onClick={() => run(() => pairSession(session.id))}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
-                Reactivate
+                {session.kind === "waba" ? "Revalidar token" : "Reactivate"}
               </Button>
           )}
         </div>

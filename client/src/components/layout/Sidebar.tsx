@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { Building2, Loader2, Plus, QrCode, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { WabaConnectDialog } from "@/components/domain/waba/WabaConnectDialog";
+import { TechProviderDialog } from "@/components/domain/waba/TechProviderDialog";
 import { setActiveSession, useSessions } from "@/stores/sessions";
 import { createSession, deleteSession } from "@/services/sessions";
 import type { SessionInfo, SessionState } from "@/types/session";
@@ -20,6 +22,8 @@ export const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
   const activeId = useSessions((s) => s.activeId);
   const [creating, setCreating] = useState(false);
   const [toDelete, setToDelete] = useState<SessionInfo | null>(null);
+  const [wabaOpen, setWabaOpen] = useState(false);
+  const [providerOpen, setProviderOpen] = useState(false);
 
   const onNew = async () => {
     setCreating(true);
@@ -62,9 +66,16 @@ export const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
           >
             <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass[s.state])} />
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">{s.name}</p>
-                {s.jid && <p className="truncate text-xs text-muted-foreground">{s.jid.split("@")[0]}</p>}
-                <p className="truncate text-xs text-muted-foreground/60">{s.id}</p>
+              <p className="flex items-center gap-1.5 truncate font-medium">
+                <span className="truncate">{s.name}</span>
+                {s.kind === "waba" && (
+                  <span className="shrink-0 rounded bg-primary/15 px-1 text-[10px] font-semibold uppercase text-primary">
+                    API
+                  </span>
+                )}
+              </p>
+              {s.jid && <p className="truncate text-xs text-muted-foreground">{s.jid.split("@")[0]}</p>}
+              <p className="truncate text-xs text-muted-foreground/60">{s.id}</p>
             </div>
             <button
               onClick={(e) => {
@@ -81,9 +92,29 @@ export const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
         {sessions.length === 0 && <p className="px-2 text-sm text-muted-foreground">No accounts yet.</p>}
       </div>
       <Button variant="outline" className="w-full" onClick={onNew} disabled={creating}>
-        {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-        New session
+        {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
+        Nova sessão · QR code
       </Button>
+      <Button variant="outline" className="w-full" onClick={() => setWabaOpen(true)}>
+        <Plus className="h-4 w-4" />
+        Nova sessão · API oficial
+      </Button>
+      <Button
+        variant="ghost"
+        className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+        onClick={() => setProviderOpen(true)}
+      >
+        <Building2 className="h-4 w-4 shrink-0" />
+        <span className="truncate">Meu app (Tech Provider)</span>
+      </Button>
+      <WabaConnectDialog
+        open={wabaOpen}
+        onOpenChange={setWabaOpen}
+        onCreated={onNavigate}
+        onOpenProviderSettings={() => setProviderOpen(true)}
+        providerSettingsOpen={providerOpen}
+      />
+      <TechProviderDialog open={providerOpen} onOpenChange={setProviderOpen} />
 
       <ConfirmDialog
         open={!!toDelete}

@@ -2,18 +2,36 @@ services:
   wacalls:
     build: .
     image: whazing/wacalls:latest
+    container_name: wacalls
     ports:
       - "8082:8080/tcp"
       - "5000:5000/tcp"
       - "5000:5000/udp"
     environment:
-      - WACALLS_PUBLIC_IP=auto
+      # Valores próprios ficam no arquivo .env (ignorado pelo git).
+      - WACALLS_PUBLIC_IP=${WACALLS_PUBLIC_IP:-auto}   # 127.0.0.1 para testar no próprio computador
       - WACALLS_UDP_PORT=5000
-      - WACALLS_MAX_CALLS=4
-      - WACALLS_API_KEY=troque-esta-chave
+      - WACALLS_MAX_CALLS=${WACALLS_MAX_CALLS:-4}
+      - WACALLS_API_KEY=${WACALLS_API_KEY:-}           # vazio = gera uma chave nova e mostra no log
     volumes:
       - wacalls-data:/data
     restart: unless-stopped
+
+  # HTTPS público para o webhook da Meta (só /webhook/waba é exposto):
+  #   docker compose --profile tunnel up -d
+  #   docker compose logs tunnel   -> https://<random>.trycloudflare.com
+  webhook-gateway:
+    image: nginx:alpine
+    profiles: ["tunnel"]
+    depends_on: [wacalls]
+    volumes:
+      - ./deploy/webhook-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    depends_on: [webhook-gateway]
+    command: tunnel --no-autoupdate --url http://webhook-gateway:8088
 
 volumes:
   wacalls-data:

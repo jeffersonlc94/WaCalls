@@ -16,6 +16,8 @@ export const useStartCall = (sid: string, micId: string | null) =>
       const m = e.message;
       if (m.includes("429")) toast.error("Limit reached: max concurrent calls.");
       else if (m.includes("503")) toast.error("WhatsApp not paired.");
+      else if (m.includes("403") && m.includes("permission"))
+        toast.error("Este contato ainda não deu permissão de ligação. Envie um pedido de permissão pelo painel da API oficial.");
       else toast.error(m);
     },
   });
