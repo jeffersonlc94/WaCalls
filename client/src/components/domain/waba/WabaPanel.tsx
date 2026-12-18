@@ -318,9 +318,8 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
             {provider ? (
               <>
                 <p className="text-xs text-muted-foreground">
-                  Este número usa o seu app de Tech Provider. Os eventos chegam no webhook do app ({origin}/webhook/waba,
-                  configurado uma vez em “Meu app”), separados pelo ID do número. Se o webhook do seu app aponta para a
-                  sua plataforma, redirecione só este número para o WaCalls:
+                  O WaCalls cuida só das ligações: ele não guarda nem mostra mensagens. Escolha quem recebe primeiro os
+                  eventos deste número. A Meta não separa ligações de mensagens: os dois vão para o mesmo endereço.
                 </p>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <div className="flex items-center">
@@ -333,7 +332,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                         setConfirm({
                           title: "Redirecionar webhooks deste número?",
                           description:
-                            "A Meta passa a enviar os eventos deste número (ligações e mensagens) para o WaCalls, no lugar da URL padrão do seu app. Os outros números não mudam. Se “Repassar webhooks para” estiver preenchido em “Meu app”, o WaCalls reenvia cada evento para a sua plataforma. Se o endereço do WaCalls sair do ar, este número deixa de receber eventos até você usar o padrão do app.",
+                            "A Meta passa a enviar tudo deste número (ligações e mensagens) para o WaCalls. Ele usa só as ligações e repassa cada evento para o endereço em “Repassar webhooks para”, se estiver preenchido. Atenção: se o WaCalls sair do ar, a sua plataforma (CRM) também para de receber as mensagens deste número.",
                           confirmLabel: "Redirecionar",
                           action: () =>
                             run("override", async () => {
@@ -347,7 +346,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                       {busy === "override" ? <Loader2 className="h-4 w-4 animate-spin" /> : usingOverride && <Check className="h-4 w-4" />}
                       Redirecionar webhooks deste número para o WaCalls{usingOverride && " (em uso)"}
                     </Button>
-                    <HelpTip text="Faz só este número enviar os webhooks para o WaCalls, em vez da URL padrão do seu app na Meta. Necessário para as ligações deste número tocarem aqui." />
+                    <HelpTip text="O WaCalls recebe primeiro e repassa para a sua plataforma (CRM). As ligações tocam aqui sem mudar nada no CRM, mas, se o WaCalls cair, o CRM deixa de receber as mensagens deste número." />
                   </div>
                   <div className="flex items-center">
                     <Button
@@ -359,7 +358,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                         setConfirm({
                           title: "Voltar ao webhook padrão do app?",
                           description:
-                            "Remove o redirecionamento: os eventos deste número voltam a ir direto para a URL de webhook do seu app na Meta. O WaCalls deixa de receber as ligações deste número.",
+                            "Tudo deste número (mensagens e ligações) volta a ir direto para a URL do seu app na Meta, normalmente a sua plataforma (CRM), mesmo que o WaCalls esteja fora do ar. As ligações só continuam tocando no WaCalls se a sua plataforma repassar os eventos de ligação para ele. Sem esse repasse, elas param de tocar aqui.",
                           confirmLabel: "Usar padrão do app",
                           action: () =>
                             run("unoverride", async () => {
@@ -373,7 +372,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                       {busy === "unoverride" ? <Loader2 className="h-4 w-4 animate-spin" /> : usingDefault && <Check className="h-4 w-4" />}
                       Usar padrão do app{usingDefault && " (em uso)"}
                     </Button>
-                    <HelpTip text="Desfaz o redirecionamento. O número volta a mandar os webhooks direto para a URL do seu app na Meta (por exemplo, a sua plataforma), e o WaCalls para de receber as ligações dele." />
+                    <HelpTip text="A sua plataforma (CRM) recebe primeiro, e as mensagens não dependem do WaCalls. Para as ligações continuarem tocando aqui, a plataforma precisa repassar os eventos de ligação para o WaCalls." />
                   </div>
                   <div className="flex items-center">
                     <Button
