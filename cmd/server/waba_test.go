@@ -343,3 +343,41 @@ func TestWabaTechProviderFlow(t *testing.T) {
 		t.Fatalf("bad signature status = %d", resp.StatusCode)
 	}
 }
+
+// A broken Graph version or an unreachable Graph API must not echo the app secret.
+func TestWabaEmbeddedSignupDoesNotLeakAppSecret(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close()
+	s := newWabaTestServer(t, downURL)
+	if _, err := s.waba.SetApp(context.Background(), wabaApp{AppID: "APP", AppSecret: "PROVIDERSECRET"}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.wabaRoutes(mux)
+	api := httptest.NewServer(mux)
+	defer api.Close()
+
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, api.URL+path, strings.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	if code, body := call(http.MethodPut, "/api/waba/app", `{"app_id":"APP","graph_version":"%zz"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid graph version accepted: %d %s", code, body)
+	}
+	if v := s.waba.App().GraphVersion; v != waba.DefaultGraphVersion {
+		t.Fatalf("invalid graph version stored: %q", v)
+	}
+	code, body := call(http.MethodPost, "/api/waba/embedded-signup", `{"code":"CODE","phone_number_id":"PNID"}`)
+	if code != http.StatusBadGateway || strings.Contains(body, "PROVIDERSECRET") {
+		t.Fatalf("unexpected answer or leaked secret: %d %s", code, body)
+	}
+}

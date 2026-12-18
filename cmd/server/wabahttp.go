@@ -511,6 +511,10 @@ func (s *server) handleWabaAppPut(w http.ResponseWriter, r *http.Request) {
 		a.AppSecret = ""
 	}
 	saved, err := s.waba.SetApp(r.Context(), a)
+	if errors.Is(err, waba.ErrInvalidVersion) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

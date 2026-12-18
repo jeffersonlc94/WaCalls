@@ -560,6 +560,9 @@ func (m *WabaManager) SetApp(ctx context.Context, a wabaApp) (wabaApp, error) {
 	if a.GraphVersion == "" {
 		a.GraphVersion = waba.DefaultGraphVersion
 	}
+	if !waba.ValidVersion(a.GraphVersion) {
+		return cur, waba.ErrInvalidVersion
+	}
 	if err := m.store.setApp(ctx, a); err != nil {
 		return cur, err
 	}
@@ -634,6 +637,9 @@ func normalizeWabaConfig(c *wabaConfig) error {
 	}
 	if c.GraphVersion == "" {
 		c.GraphVersion = waba.DefaultGraphVersion
+	}
+	if !waba.ValidVersion(c.GraphVersion) {
+		return waba.ErrInvalidVersion
 	}
 	return nil
 }

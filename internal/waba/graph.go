@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -21,6 +23,24 @@ const DefaultGraphVersion = "v23.0"
 
 // DefaultGraphBaseURL is the Graph API host.
 const DefaultGraphBaseURL = "https://graph.facebook.com"
+
+// ErrInvalidVersion is returned for a Graph API version that is not like "v24.0".
+var ErrInvalidVersion = errors.New("versão da Graph API inválida: use o formato v24.0")
+
+var versionRe = regexp.MustCompile(`^v[0-9]{1,3}\.[0-9]{1,2}$`)
+
+// ValidVersion reports whether v is a well-formed Graph API version.
+func ValidVersion(v string) bool { return versionRe.MatchString(v) }
+
+// withoutURL drops the request URL that net/http puts in its errors: the code
+// exchange URL carries the app secret, and these errors reach API clients and logs.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("graph api: falha na requisição: %w", ue.Err)
+	}
+	return err
+}
 
 // Call actions accepted by POST /{PHONE_NUMBER_ID}/calls.
 const (
@@ -131,7 +151,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint(path), rdr)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.AccessToken)
 	if body != nil {
@@ -143,7 +163,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -318,6 +338,9 @@ func ExchangeCode(ctx context.Context, baseURL, version, appID, appSecret, code 
 	if version == "" {
 		version = DefaultGraphVersion
 	}
+	if !ValidVersion(version) {
+		return "", ErrInvalidVersion
+	}
 	if baseURL == "" {
 		baseURL = DefaultGraphBaseURL
 	}
@@ -341,11 +364,11 @@ func (c *Client) doNoAuth(ctx context.Context, path string, out any) error {
 	defer func() { c.AccessToken = saved }()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(path), nil)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
