@@ -87,6 +87,8 @@ export const setWabaCalling = (sid: string, enabled: boolean) =>
 export type SipSettings = {
   status: "ENABLED" | "DISABLED" | string;
   servers: { hostname: string; port?: number; app_id?: number | string }[];
+  /** "SDES" is the SIP audio format; WaCalls needs "DTLS" (Meta's default). */
+  key_exchange: "DTLS" | "SDES" | string;
 };
 
 export const getWabaSip = (sid: string) =>

@@ -401,7 +401,7 @@ func TestWabaSIPShowAndDisable(t *testing.T) {
 			posted, status = string(b), "DISABLED"
 			_, _ = w.Write([]byte(`{"success":true}`))
 		case strings.HasSuffix(r.URL.Path, "/PNID/settings"):
-			_, _ = w.Write([]byte(`{"calling":{"status":"ENABLED","sip":{"status":"` + status + `","servers":[{"app_id":123456789012345,"hostname":"sip.example.com","port":5062,"sip_user_password":"HIDDEN"}]}}}`))
+			_, _ = w.Write([]byte(`{"calling":{"status":"ENABLED","srtp_key_exchange_protocol":"SDES","sip":{"status":"` + status + `","servers":[{"app_id":123456789012345,"hostname":"sip.example.com","port":5062,"sip_user_password":"HIDDEN"}]}}}`))
 		case strings.HasSuffix(r.URL.Path, "/PNID/calls"):
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":{"message":"Method not allowed: Graph API calls are not allowed for SIP enabled numbers","code":131055}}`))
@@ -436,7 +436,7 @@ func TestWabaSIPShowAndDisable(t *testing.T) {
 	}
 
 	got := call(http.MethodGet, "/sip")
-	if !strings.Contains(got, `"ENABLED"`) || !strings.Contains(got, "sip.example.com") || !strings.Contains(got, "123456789012345") || strings.Contains(got, "HIDDEN") {
+	if !strings.Contains(got, `"ENABLED"`) || !strings.Contains(got, "sip.example.com") || !strings.Contains(got, "123456789012345") || !strings.Contains(got, `"key_exchange":"SDES"`) || strings.Contains(got, "HIDDEN") {
 		t.Fatalf("sip: %s", got)
 	}
 	if posted != "" {
@@ -445,7 +445,7 @@ func TestWabaSIPShowAndDisable(t *testing.T) {
 	if got = call(http.MethodPost, "/sip/disable"); !strings.Contains(got, `"DISABLED"`) {
 		t.Fatalf("disable: %s", got)
 	}
-	if posted != `{"calling":{"sip":{"status":"DISABLED"}}}` {
+	if posted != `{"calling":{"sip":{"status":"DISABLED"},"srtp_key_exchange_protocol":"DTLS"}}` {
 		t.Fatalf("unexpected settings body: %s", posted)
 	}
 	hint := (&waba.APIError{Code: 131055, Message: "Graph API calls are not allowed for SIP enabled numbers"}).Hint()

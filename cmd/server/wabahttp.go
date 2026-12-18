@@ -317,8 +317,9 @@ func (s *server) handleWabaWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
 	}
-	hook, err := waba.ParseWebhook(body)
+	hook, skipped, err := waba.ParseWebhook(body)
 	if err != nil {
+		s.log.Warn("waba webhook refused: invalid json", "err", err)
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -366,6 +367,9 @@ func (s *server) handleWabaWebhook(w http.ResponseWriter, r *http.Request) {
 			go s.forwardWebhook(app.ForwardURL, body, sig)
 		}
 		return
+	}
+	if skipped != "" {
+		s.log.Warn("waba webhook: field with unexpected type ignored", "field", skipped)
 	}
 	// Meta expects a fast 200; processing happens on each session's queue.
 	w.WriteHeader(http.StatusOK)

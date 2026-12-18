@@ -318,7 +318,7 @@ to disable) and `-waba-public-ip` for 1:1 NAT hosts (cloud VMs).
 | `GET` | `/api/waba/sessions/{sid}/settings` | Phone number settings from Meta |
 | `POST` | `/api/waba/sessions/{sid}/calling` | Enable/disable calling (`{ enabled }`) |
 | `GET` | `/api/waba/sessions/{sid}/sip` | SIP status and the provider servers registered on the number |
-| `POST` | `/api/waba/sessions/{sid}/sip/disable` | Disable SIP (Meta refuses Graph API calls while it is enabled) |
+| `POST` | `/api/waba/sessions/{sid}/sip/disable` | Disable SIP (Meta refuses Graph API calls while it is enabled) and set the audio key exchange back to DTLS (with SDES the calls have no ICE) |
 | `GET` | `/api/waba/sessions/{sid}/permission?phone=` | User call permission |
 | `POST` | `/api/waba/sessions/{sid}/permission-request` | Send `call_permission_request` (`{ phone, body }`); answers `{ already_permitted: true }` when the user already allowed calls |
 | `GET/PUT` | `/api/waba/app` | Tech Provider app settings (secret masked) |

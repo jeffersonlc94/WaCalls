@@ -304,6 +304,11 @@ func (s *WabaSession) upsert(c *wabaCall, status CallStatus) {
 
 func (s *WabaSession) handleValue(v waba.Value) {
 	for _, ev := range v.Calls {
+		if ev.Event == "terminate" {
+			for _, e := range append(ev.Errors, v.Errors...) {
+				s.log.Warn("waba call ended by Meta with error", "call_id", ev.ID, "code", e.Code, "message", e.Message, "details", e.ErrorData.Details)
+			}
+		}
 		s.handleCallEvent(ev)
 	}
 	for _, st := range v.Statuses {
@@ -344,7 +349,7 @@ func (s *WabaSession) handleCallEvent(ev waba.CallEvent) {
 		}
 		s.onIncoming(ev)
 	case "terminate":
-		reason := strings.ToLower(ev.Status)
+		reason := strings.ToLower(string(ev.Status))
 		if reason == "" {
 			reason = string(core.EndCallReasonUserEnded)
 		}
@@ -374,6 +379,9 @@ func (s *WabaSession) onIncoming(ev waba.CallEvent) {
 	}
 	answer, err := relay.AnswerMetaOffer(ev.Session.SDP)
 	if err != nil {
+		if !strings.Contains(ev.Session.SDP, "a=ice-ufrag") {
+			err = fmt.Errorf("a Meta enviou a ligação no formato de SIP (SDES); corrija na aba Ligações do painel: %w", err)
+		}
 		s.log.Error("waba answer failed", "call_id", ev.ID, "err", err)
 		relay.Close()
 		_ = s.graph().Reject(ctx, ev.ID)

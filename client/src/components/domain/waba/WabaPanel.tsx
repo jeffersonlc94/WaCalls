@@ -131,12 +131,27 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
     run("sip", async () => {
       const s = await loadSip();
       if (s.status !== "ENABLED") {
-        toast.info("O SIP já está desativado neste número");
+        if (s.key_exchange !== "SDES") {
+          toast.info("Este número já está pronto para o WaCalls");
+          return;
+        }
+        setConfirm({
+          title: "Corrigir o formato do áudio deste número?",
+          description: `${cfg?.display_phone || "Este número"} ainda usa o formato de áudio do provedor SIP (SDES), por isso as ligações caem. O número volta para o padrão da Meta (DTLS), que o WaCalls usa. Se for reativar o SIP um dia, confira com o provedor qual formato ele pede.`,
+          confirmLabel: "Corrigir áudio",
+          action: () =>
+            run("sip", async () => {
+              const after = await disableWabaSip(session.id);
+              setSip(after);
+              if (after.key_exchange === "SDES") toast.warning("A Meta ainda mostra o formato antigo. Atualize em alguns instantes.");
+              else toast.success("Formato do áudio corrigido");
+            }),
+        });
         return;
       }
       setConfirm({
         title: "Desconectar o provedor SIP deste número?",
-        description: `${cfg?.display_phone || "Este número"} está conectado a: ${sipServers(s)}. Ao desativar, as ligações por esse provedor param e o número passa a poder usar o WaCalls. Para voltar, será preciso ativar o SIP de novo na Meta.`,
+        description: `${cfg?.display_phone || "Este número"} está conectado a: ${sipServers(s)}. Ao desativar, as ligações por esse provedor param e o número passa a poder usar o WaCalls. O formato do áudio volta para o padrão da Meta (DTLS). Para voltar ao provedor, será preciso ativar o SIP de novo na Meta.`,
         confirmLabel: "Desativar SIP",
         action: () =>
           run("sip", async () => {
@@ -385,6 +400,17 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                   <Button size="sm" variant="destructive" disabled={!!busy} onClick={askDisableSip}>
                     {busy === "sip" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unplug className="h-4 w-4" />}
                     Desativar SIP
+                  </Button>
+                </>
+              ) : sip.key_exchange === "SDES" ? (
+                <>
+                  <p className="text-sm text-amber-600">
+                    O SIP está desativado, mas o número ainda usa o formato de áudio do provedor (SDES). Com ele, as
+                    ligações caem e não tocam no WaCalls.
+                  </p>
+                  <Button size="sm" disabled={!!busy} onClick={askDisableSip}>
+                    {busy === "sip" && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Corrigir formato do áudio
                   </Button>
                 </>
               ) : (

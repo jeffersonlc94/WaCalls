@@ -296,13 +296,17 @@ type SIPServer struct {
 type SIPSettings struct {
 	Status  string      `json:"status"`
 	Servers []SIPServer `json:"servers"`
+	// KeyExchange is how the audio keys are agreed: DTLS (Meta's default, the one
+	// WebRTC needs) or SDES (used by SIP providers; Meta then offers no ICE/DTLS).
+	KeyExchange string `json:"key_exchange"`
 }
 
 // GetSIP returns which SIP servers the number is connected to, if any.
 func (c *Client) GetSIP(ctx context.Context) (SIPSettings, error) {
 	var out struct {
 		Calling struct {
-			SIP SIPSettings `json:"sip"`
+			SIP         SIPSettings `json:"sip"`
+			KeyExchange string      `json:"srtp_key_exchange_protocol"`
 		} `json:"calling"`
 	}
 	if err := c.do(ctx, http.MethodGet, c.PhoneNumberID+"/settings", nil, &out); err != nil {
@@ -312,16 +316,22 @@ func (c *Client) GetSIP(ctx context.Context) (SIPSettings, error) {
 	if sip.Status == "" {
 		sip.Status = "DISABLED" // Meta's default when SIP was never configured
 	}
+	if sip.KeyExchange = out.Calling.KeyExchange; sip.KeyExchange == "" {
+		sip.KeyExchange = "DTLS"
+	}
 	if sip.Servers == nil {
 		sip.Servers = []SIPServer{}
 	}
 	return sip, nil
 }
 
-// DisableSIP turns SIP signaling off and leaves the other calling settings as
-// they are. Meta keeps the registered servers, so SIP can be enabled again.
+// DisableSIP turns SIP signaling off, puts the audio key exchange back to DTLS
+// and leaves the other calling settings as they are. Meta keeps the registered servers, so SIP can be enabled again.
 func (c *Client) DisableSIP(ctx context.Context) error {
-	body := map[string]any{"calling": map[string]any{"sip": map[string]any{"status": "DISABLED"}}}
+	body := map[string]any{"calling": map[string]any{
+		"sip":                        map[string]any{"status": "DISABLED"},
+		"srtp_key_exchange_protocol": "DTLS",
+	}}
 	return c.do(ctx, http.MethodPost, c.PhoneNumberID+"/settings", body, nil)
 }
 

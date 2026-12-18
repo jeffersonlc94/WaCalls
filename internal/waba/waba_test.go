@@ -52,7 +52,7 @@ const connectWebhook = `{
 }`
 
 func TestParseWebhook(t *testing.T) {
-	w, err := ParseWebhook([]byte(connectWebhook))
+	w, _, err := ParseWebhook([]byte(connectWebhook))
 	if err != nil {
 		t.Fatal(err)
 	}

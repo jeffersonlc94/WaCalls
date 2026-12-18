@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
@@ -56,7 +57,7 @@ type CallEvent struct {
 	Event                 string       `json:"event"` // connect | terminate | ...
 	Timestamp             string       `json:"timestamp"`
 	Direction             string       `json:"direction"` // USER_INITIATED | BUSINESS_INITIATED
-	Status                string       `json:"status"`    // COMPLETED | FAILED (terminate)
+	Status                Text         `json:"status"`    // COMPLETED | FAILED (terminate)
 	StartTime             string       `json:"start_time"`
 	EndTime               string       `json:"end_time"`
 	Duration              int          `json:"duration"`
@@ -85,7 +86,7 @@ type MessageEvent struct {
 		CallPermissionReply *struct {
 			Response            string `json:"response"`
 			IsPermanent         bool   `json:"is_permanent"`
-			ExpirationTimestamp string `json:"expiration_timestamp"`
+			ExpirationTimestamp Text   `json:"expiration_timestamp"`
 			ResponseSource      string `json:"response_source"`
 		} `json:"call_permission_reply"`
 	} `json:"interactive"`
@@ -96,15 +97,52 @@ type EventError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Title   string `json:"title"`
+
+	ErrorData struct {
+		Details string `json:"details"`
+	} `json:"error_data"`
 }
 
-// ParseWebhook decodes a webhook body.
-func ParseWebhook(body []byte) (*Webhook, error) {
+// Text is a string that Meta may also send as a number or as a list (the docs
+// show the terminate status both as "FAILED" and as ["FAILED"]).
+type Text string
+
+// UnmarshalJSON accepts a string, a number or a list, of which it keeps the first item.
+func (t *Text) UnmarshalJSON(b []byte) error {
+	var v any
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return err
+	}
+	if l, ok := v.([]any); ok {
+		v = nil
+		if len(l) > 0 {
+			v = l[0]
+		}
+	}
+	switch x := v.(type) {
+	case string:
+		*t = Text(x)
+	case json.Number:
+		*t = Text(x.String())
+	}
+	return nil
+}
+
+// ParseWebhook decodes a webhook body. A field with an unexpected type is left
+// empty and named in skipped instead of refusing the whole webhook: Meta would
+// retry it for days and the other events in it would be lost.
+func ParseWebhook(body []byte) (hook *Webhook, skipped string, err error) {
 	var w Webhook
 	if err := json.Unmarshal(body, &w); err != nil {
-		return nil, err
+		var te *json.UnmarshalTypeError
+		if !errors.As(err, &te) || te.Field == "" {
+			return nil, "", err
+		}
+		skipped = te.Field + " (" + te.Value + ")"
 	}
-	return &w, nil
+	return &w, skipped, nil
 }
 
 // PhoneNumberIDs lists every phone_number_id the webhook refers to.
