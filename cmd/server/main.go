@@ -18,6 +18,10 @@ func main() {
 	staticDir := flag.String("static", "client/dist", "static client directory (optional)")
 	debug := flag.Bool("debug", false, "verbose logging")
 	maxCalls := flag.Int("max-calls-per-session", 8, "max concurrent calls per session (0 = unlimited)")
+	wabaSTUN := flag.String("waba-stun", "stun:stun.l.google.com:19302", "comma-separated STUN/TURN URLs for the WhatsApp Cloud API media leg (empty = none)")
+	wabaPublicIP := flag.String("waba-public-ip", "", "comma-separated public IPs announced on the Cloud API media leg (1:1 NAT, e.g. cloud VM)")
+	webrtcPorts := flag.String("webrtc-ports", "", "UDP port range for WebRTC media, e.g. 40000-40100 (empty = any; needed in Docker)")
+	browserIP := flag.String("browser-ip", "", "IP announced to browsers for WebRTC media, e.g. 127.0.0.1 in Docker (empty = host IPs)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -27,18 +31,27 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
 
+	setBrowserWebRTC(*webrtcPorts, *browserIP)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	srv, err := newServer(ctx, *dbPath, *staticDir, *maxCalls, log)
+	srv, err := newServer(ctx, *dbPath, *staticDir, *maxCalls, wabaRelayConfig(*wabaSTUN, *wabaPublicIP, *webrtcPorts, *browserIP), log)
 	if err != nil {
 		log.Error("startup failed", "err", err)
 		os.Exit(1)
 	}
 	defer srv.sessions.disconnectAll()
+	defer srv.waba.shutdownAll()
+
+	refreshWAVersion(ctx, log)
 
 	if err := srv.sessions.Restore(ctx); err != nil {
 		log.Error("session restore failed", "err", err)
+		os.Exit(1)
+	}
+	if err := srv.waba.Restore(ctx); err != nil {
+		log.Error("waba session restore failed", "err", err)
 		os.Exit(1)
 	}
 

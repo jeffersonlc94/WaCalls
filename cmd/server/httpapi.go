@@ -28,6 +28,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{sid}/history", s.handleHistory)
 
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/version", s.handleVersion)
+
+	s.wabaRoutes(mux)
 
 	if s.staticDir != "" {
 		if _, err := os.Stat(s.staticDir); err == nil {
@@ -40,8 +43,8 @@ func (s *server) routes() http.Handler {
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Client-Id")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Client-Id, X-WaCalls-Token")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -98,6 +101,14 @@ func (s *server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.waba.Get(r.PathValue("sid")); ok {
+		if err := s.waba.Delete(r.Context(), r.PathValue("sid")); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := s.sessions.Delete(r.Context(), r.PathValue("sid")); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
@@ -106,6 +117,13 @@ func (s *server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleSessionLogout(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		// Cloud API sessions have no device to log out: drop live calls and mark disconnected.
+		ws.shutdownCalls()
+		ws.setState("logged_out", "desconectado pelo operador")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := s.sessions.Logout(r.Context(), r.PathValue("sid")); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
@@ -114,6 +132,15 @@ func (s *server) handleSessionLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleSessionPair(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		// "Reactivate" for a Cloud API session re-validates the token.
+		if err := ws.validate(r.Context()); err != nil {
+			writeGraphErr(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := s.sessions.Pair(r.PathValue("sid")); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -122,30 +149,50 @@ func (s *server) handleSessionPair(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleStartCall(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		s.wabaStartCall(ws, w, r)
+		return
+	}
 	if sess := s.sessionByID(w, r.PathValue("sid")); sess != nil {
 		s.doStartCall(sess, w, r)
 	}
 }
 
 func (s *server) handleWebRTC(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		s.wabaWebRTC(ws, w, r)
+		return
+	}
 	if sess := s.sessionByID(w, r.PathValue("sid")); sess != nil {
 		s.doWebRTC(sess, w, r)
 	}
 }
 
 func (s *server) handleAccept(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		s.wabaAccept(ws, w, r)
+		return
+	}
 	if sess := s.sessionByID(w, r.PathValue("sid")); sess != nil {
 		s.doAccept(sess, w, r)
 	}
 }
 
 func (s *server) handleReject(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		s.wabaReject(ws, w, r)
+		return
+	}
 	if sess := s.sessionByID(w, r.PathValue("sid")); sess != nil {
 		s.doReject(sess, w, r)
 	}
 }
 
 func (s *server) handleEndCall(w http.ResponseWriter, r *http.Request) {
+	if ws, ok := s.waba.Get(r.PathValue("sid")); ok {
+		s.wabaEndCall(ws, w, r)
+		return
+	}
 	if sess := s.sessionByID(w, r.PathValue("sid")); sess != nil {
 		s.doEndCall(sess, w, r)
 	}

@@ -1,0 +1,345 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"wacalls/internal/waba"
+)
+
+type fakeGraph struct {
+	mu      sync.Mutex
+	actions []waba.CallRequest
+}
+
+func (f *fakeGraph) handler(t *testing.T) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/oauth/access_token") {
+			if r.URL.Query().Get("client_secret") == "PROVIDERSECRET" && r.URL.Query().Get("code") == "CODE" {
+				_, _ = w.Write([]byte(`{"access_token":"TOKEN","token_type":"bearer"}`))
+				return
+			}
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":{"message":"bad code","code":100}}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/WABA1/subscribed_apps") {
+			f.mu.Lock()
+			f.actions = append(f.actions, waba.CallRequest{Action: "subscribed_apps"})
+			f.mu.Unlock()
+			_, _ = w.Write([]byte(`{"success":true}`))
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer TOKEN" {
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"error":{"message":"bad token","code":190}}`))
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/PNID") {
+			_, _ = w.Write([]byte(`{"id":"PNID","display_phone_number":"+1 555 000 1111","verified_name":"Acme"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/PNID/calls") {
+			b, _ := io.ReadAll(r.Body)
+			var req waba.CallRequest
+			_ = json.Unmarshal(b, &req)
+			f.mu.Lock()
+			f.actions = append(f.actions, req)
+			f.mu.Unlock()
+			_, _ = w.Write([]byte(`{"messaging_product":"whatsapp","success":true}`))
+			return
+		}
+		w.WriteHeader(404)
+	})
+}
+
+func (f *fakeGraph) waitAction(t *testing.T, action string) waba.CallRequest {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		for _, a := range f.actions {
+			if a.Action == action {
+				f.mu.Unlock()
+				return a
+			}
+		}
+		f.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("graph action %q never sent", action)
+	return waba.CallRequest{}
+}
+
+func newWabaTestServer(t *testing.T, graphURL string) *server {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "waba.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	store, err := newWabaStore(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := NewBroker()
+	wm := newWabaManager(ctx, broker, store, slog.Default(), 0, waba.RelayConfig{})
+	wm.graphBaseURL = graphURL
+	t.Cleanup(wm.shutdownAll)
+	return &server{broker: broker, waba: wm, log: slog.Default()}
+}
+
+func sign(secret string, body []byte) string {
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write(body)
+	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+}
+
+func callsWebhook(event map[string]any) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"object": "whatsapp_business_account",
+		"entry": []any{map[string]any{"id": "WABA", "changes": []any{map[string]any{
+			"field": "calls",
+			"value": map[string]any{
+				"messaging_product": "whatsapp",
+				"metadata":          map[string]any{"display_phone_number": "15550001111", "phone_number_id": "PNID"},
+				"calls":             []any{event},
+			},
+		}}}},
+	})
+	return b
+}
+
+func TestWabaIncomingCallFlow(t *testing.T) {
+	fg := &fakeGraph{}
+	graph := httptest.NewServer(fg.handler(t))
+	defer graph.Close()
+
+	s := newWabaTestServer(t, graph.URL)
+	mux := http.NewServeMux()
+	s.wabaRoutes(mux)
+	mux.HandleFunc("POST /api/sessions/{sid}/calls/{id}/accept", s.handleAccept)
+	mux.HandleFunc("DELETE /api/sessions/{sid}/calls/{id}", s.handleEndCall)
+	api := httptest.NewServer(mux)
+	defer api.Close()
+
+	ws, err := s.waba.Create(context.Background(), wabaConfig{
+		Name: "Test", PhoneNumberID: "PNID", AccessToken: "TOKEN", AppSecret: "APPSECRET", VerifyToken: "VT",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.info().State != "open" || ws.info().JID != "15550001111@s.whatsapp.net" {
+		t.Fatalf("unexpected info %+v", ws.info())
+	}
+
+	// Webhook verification handshake.
+	resp, err := http.Get(api.URL + "/webhook/waba?hub.mode=subscribe&hub.verify_token=VT&hub.challenge=42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "42" {
+		t.Fatalf("verify: %d %q", resp.StatusCode, body)
+	}
+
+	// A WhatsApp user calls: the "user" offer is produced by a real pion peer.
+	user, err := waba.NewRelay(waba.RelayConfig{}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer user.Close()
+	offer, err := user.CreateMetaOffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := callsWebhook(map[string]any{
+		"id": "wacid.1", "from": "5511999990000", "to": "15550001111", "event": "connect",
+		"direction": "USER_INITIATED", "session": map[string]any{"sdp_type": "offer", "sdp": offer},
+	})
+
+	// Unsigned payload is refused because an app secret is set.
+	resp, _ = http.Post(api.URL+"/webhook/waba", "application/json", bytes.NewReader(payload))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unsigned webhook status = %d", resp.StatusCode)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, api.URL+"/webhook/waba", bytes.NewReader(payload))
+	req.Header.Set("X-Hub-Signature-256", sign("APPSECRET", payload))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("signed webhook status = %d", resp.StatusCode)
+	}
+
+	pre := fg.waitAction(t, waba.ActionPreAccept)
+	if pre.CallID != "wacid.1" || pre.Session == nil || !strings.Contains(pre.Session.SDP, "opus/48000/2") {
+		t.Fatalf("bad pre_accept: %+v", pre)
+	}
+	if rec, ok := s.broker.getCall("wacid.1"); !ok || rec.Status != StatusRinging || rec.Peer != "5511999990000@s.whatsapp.net" {
+		t.Fatalf("call not ringing: %+v", rec)
+	}
+
+	// Operator accepts from the browser.
+	req, _ = http.NewRequest(http.MethodPost, api.URL+"/api/sessions/"+ws.id()+"/calls/wacid.1/accept", nil)
+	req.Header.Set("X-Client-Id", "op1")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("accept status = %d", resp.StatusCode)
+	}
+	acc := fg.waitAction(t, waba.ActionAccept)
+	if acc.Session == nil || acc.Session.SDP != pre.Session.SDP {
+		t.Fatal("accept SDP must equal the pre_accept SDP")
+	}
+	if rec, _ := s.broker.getCall("wacid.1"); rec == nil || rec.Status != StatusConnected || rec.Owner == nil || *rec.Owner != "op1" {
+		t.Fatalf("call not connected/owned: %+v", rec)
+	}
+
+	// The user hangs up: forwarded by another system with the token.
+	term := callsWebhook(map[string]any{
+		"id": "wacid.1", "from": "5511999990000", "to": "15550001111", "event": "terminate",
+		"status": "COMPLETED", "duration": 12,
+	})
+	req, _ = http.NewRequest(http.MethodPost, api.URL+"/webhook/waba/"+ws.id(), bytes.NewReader(term))
+	req.Header.Set("X-WaCalls-Token", "VT")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("forwarded webhook status = %d", resp.StatusCode)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := s.broker.getCall("wacid.1"); !ok {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	rows := s.broker.historyRows(ws.id(), 10)
+	if len(rows) != 1 || rows[0].EndReason != "completed" {
+		t.Fatalf("history = %+v", rows)
+	}
+	if _, ok := ws.getCall("wacid.1"); ok {
+		t.Fatal("call still registered after terminate")
+	}
+}
+
+func TestWabaCreateRejectsBadToken(t *testing.T) {
+	fg := &fakeGraph{}
+	graph := httptest.NewServer(fg.handler(t))
+	defer graph.Close()
+	s := newWabaTestServer(t, graph.URL)
+	if _, err := s.waba.Create(context.Background(), wabaConfig{PhoneNumberID: "PNID", AccessToken: "WRONG"}); err == nil {
+		t.Fatal("expected token validation error")
+	}
+	if len(s.waba.infos()) != 0 {
+		t.Fatal("session must not be saved on failed validation")
+	}
+}
+
+func TestWabaTechProviderFlow(t *testing.T) {
+	fg := &fakeGraph{}
+	graph := httptest.NewServer(fg.handler(t))
+	defer graph.Close()
+	s := newWabaTestServer(t, graph.URL)
+
+	var forwarded sync.WaitGroup
+	forwarded.Add(1)
+	var fwdSig string
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fwdSig = r.Header.Get("X-Hub-Signature-256")
+		forwarded.Done()
+	}))
+	defer platform.Close()
+
+	if _, err := s.waba.SetApp(context.Background(), wabaApp{
+		AppID: "APP", AppSecret: "PROVIDERSECRET", VerifyToken: "APPVT", ForwardURL: platform.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.wabaRoutes(mux)
+	api := httptest.NewServer(mux)
+	defer api.Close()
+
+	// Embedded Signup completes in the browser; the backend exchanges the code.
+	b, _ := json.Marshal(map[string]string{"code": "CODE", "waba_id": "WABA1", "phone_number_id": "PNID", "name": "Cliente A"})
+	resp, err := http.Post(api.URL+"/api/waba/embedded-signup", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		ID     string         `json:"id"`
+		Config map[string]any `json:"config"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || out.ID == "" || out.Config["app_mode"] != "provider" {
+		t.Fatalf("embedded signup: %d %+v", resp.StatusCode, out)
+	}
+	fg.waitAction(t, "subscribed_apps")
+
+	// The app-level verify token works on the shared URL.
+	resp, _ = http.Get(api.URL + "/webhook/waba?hub.mode=subscribe&hub.verify_token=APPVT&hub.challenge=7")
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("app verify token refused: %d", resp.StatusCode)
+	}
+
+	// A webhook signed with the provider app secret reaches the client's session
+	// and is relayed, signature intact, to the provider platform.
+	payload := callsWebhook(map[string]any{
+		"id": "wacid.T", "from": "5511988887777", "event": "terminate", "status": "FAILED",
+	})
+	req, _ := http.NewRequest(http.MethodPost, api.URL+"/webhook/waba", bytes.NewReader(payload))
+	sig := sign("PROVIDERSECRET", payload)
+	req.Header.Set("X-Hub-Signature-256", sig)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("provider-signed webhook: %d", resp.StatusCode)
+	}
+	forwarded.Wait()
+	if fwdSig != sig {
+		t.Fatal("forwarded webhook lost its signature")
+	}
+
+	// Wrong signature is refused.
+	req, _ = http.NewRequest(http.MethodPost, api.URL+"/webhook/waba", bytes.NewReader(payload))
+	req.Header.Set("X-Hub-Signature-256", sign("OTHER", payload))
+	resp, _ = http.DefaultClient.Do(req)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad signature status = %d", resp.StatusCode)
+	}
+}

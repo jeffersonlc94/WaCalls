@@ -21,7 +21,8 @@ export type BrokerEvent =
   | { type: "call-status"; sessionId: string; id: string; owner: string | null; status: CallStatus; peer: string; startedAt: number }
   | { type: "call-ended"; sessionId: string; id: string; owner: string | null; reason: string; endedAt: number }
   | { type: "incoming"; sessionId: string; id: string; peer: string; offeredAt: number }
-  | { type: "incoming-claimed"; sessionId: string; id: string; owner: string };
+  | { type: "incoming-claimed"; sessionId: string; id: string; owner: string }
+  | { type: "waba-permission"; sessionId: string; phone: string; response: string; permanent: boolean; expiresAt?: string };
 
 type Listener = (ev: BrokerEvent) => void;
 

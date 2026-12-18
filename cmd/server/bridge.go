@@ -28,7 +28,7 @@ type Bridge struct {
 }
 
 func NewBridge(offerSDP string, log *slog.Logger) (*Bridge, string, error) {
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	pc, err := browserAPI().NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		return nil, "", err
 	}

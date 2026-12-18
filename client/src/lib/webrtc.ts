@@ -1,4 +1,5 @@
 import { apiPost } from "./api";
+import { useSessions } from "@/stores/sessions";
 import { float32ToInt16LE, int16LEToFloat32 } from "./pcm";
 import {
   CAPTURE_PROCESSOR_NAME,
@@ -16,11 +17,17 @@ export type OpenCall = {
   close: () => void;
 };
 
+const isWabaSession = (sid: string): boolean =>
+  useSessions.getState().sessions.find((s) => s.id === sid)?.kind === "waba";
+
 export const openCall = async (
   sid: string,
   callId: string,
   micDeviceId: string | null,
 ): Promise<OpenCall> => {
+  // Official Cloud API calls carry Opus end to end: the browser sends its mic as a
+  // regular audio track and the server relays RTP to Meta without transcoding.
+  if (isWabaSession(sid)) return openTrackCall(sid, callId, micDeviceId);
   const micStream = await navigator.mediaDevices.getUserMedia({
     audio: micDeviceId ? { deviceId: { exact: micDeviceId } } : true,
   });
@@ -76,6 +83,62 @@ export const openCall = async (
       } catch {}
       try {
         ctx.close();
+      } catch {}
+      try {
+        pc.close();
+      } catch {}
+    },
+  };
+};
+
+const waitIceComplete = (pc: RTCPeerConnection) =>
+  new Promise<void>((resolve) => {
+    if (pc.iceGatheringState === "complete") return resolve();
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    });
+  });
+
+/** Browser leg for WhatsApp Cloud API (WABA) calls: Opus audio track both ways. */
+export const openTrackCall = async (
+  sid: string,
+  callId: string,
+  micDeviceId: string | null,
+): Promise<OpenCall> => {
+  const micStream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      ...(micDeviceId ? { deviceId: { exact: micDeviceId } } : {}),
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  const remoteStream = new MediaStream();
+  pc.ontrack = (e) => {
+    for (const t of e.streams[0]?.getAudioTracks() ?? [e.track]) {
+      if (!remoteStream.getTracks().includes(t)) remoteStream.addTrack(t);
+    }
+  };
+  for (const track of micStream.getAudioTracks()) pc.addTransceiver(track, { direction: "sendrecv", streams: [micStream] });
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await waitIceComplete(pc);
+
+  const { sdp_answer } = await apiPost<{ sdp_answer: string }>(
+    `/api/sessions/${sid}/calls/${callId}/webrtc`,
+    { sdp_offer: pc.localDescription!.sdp },
+  );
+  await pc.setRemoteDescription({ type: "answer", sdp: sdp_answer });
+
+  return {
+    pc,
+    micStream,
+    remoteStream,
+    close: () => {
+      try {
+        micStream.getTracks().forEach((t) => t.stop());
       } catch {}
       try {
         pc.close();

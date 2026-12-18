@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"log/slog"
 
+	"wacalls/internal/waba"
+
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	_ "modernc.org/sqlite"
@@ -13,6 +15,7 @@ import (
 type server struct {
 	broker    *Broker
 	sessions  *SessionManager
+	waba      *WabaManager
 	log       *slog.Logger
 	staticDir string
 }
@@ -27,7 +30,7 @@ func openDB(dbPath string) (*sql.DB, error) {
 	return db, nil
 }
 
-func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, log *slog.Logger) (*server, error) {
+func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, relayCfg waba.RelayConfig, log *slog.Logger) (*server, error) {
 	db, err := openDB(dbPath)
 	if err != nil {
 		return nil, err
@@ -50,5 +53,13 @@ func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, log 
 	mgr := newSessionManager(ctx, container, broker, store, waLogger, log, maxCalls)
 	broker.SnapshotFn = mgr.snapshotEvents
 
-	return &server{broker: broker, sessions: mgr, log: log, staticDir: staticDir}, nil
+	wstore, err := newWabaStore(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	wmgr := newWabaManager(ctx, broker, wstore, log, maxCalls, relayCfg)
+	mgr.extraInfos = wmgr.infos
+	wmgr.notifyList = func() { broker.emitSessionList(mgr.infos()) }
+
+	return &server{broker: broker, sessions: mgr, waba: wmgr, log: log, staticDir: staticDir}, nil
 }

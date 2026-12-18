@@ -40,6 +40,9 @@ type SessionInfo struct {
 	JID    string `json:"jid"`
 	State  string `json:"state"`
 	Paired bool   `json:"paired"`
+	// Kind is "qr" (linked device via QR code) or "waba" (official Cloud API).
+	Kind  string `json:"kind"`
+	Error string `json:"error,omitempty"`
 }
 
 type subscriber struct {

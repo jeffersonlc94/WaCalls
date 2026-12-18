@@ -1,0 +1,444 @@
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronUp, CircleHelp, Copy, Loader2, PhoneCall, Save, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  getCallPermission,
+  getWabaSession,
+  sendPermissionRequest,
+  setWabaCalling,
+  setWebhookOverride,
+  subscribeWabaApp,
+  updateWabaSession,
+  type WabaConfig,
+} from "@/services/waba";
+import type { SessionInfo } from "@/types/session";
+import { cn } from "@/lib/utils";
+
+const copy = (text: string) => {
+  void navigator.clipboard.writeText(text).then(
+    () => toast.success("Copiado"),
+    () => toast.error("Falha ao copiar"),
+  );
+};
+
+const HelpTip = ({ text }: { text: string }) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <button
+        type="button"
+        className="inline-flex h-8 w-6 items-center justify-center text-muted-foreground hover:text-foreground"
+        aria-label="O que este botão faz?"
+      >
+        <CircleHelp className="h-4 w-4" />
+      </button>
+    </TooltipTrigger>
+    <TooltipContent className="max-w-xs leading-relaxed">{text}</TooltipContent>
+  </Tooltip>
+);
+
+type Confirm = { title: string; description: string; confirmLabel: string; action: () => void };
+
+const CopyRow = ({ label, value }: { label: string; value: string }) => (
+  <div className="space-y-1">
+    <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="flex items-center gap-2">
+      <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 text-xs">{value}</code>
+      <Button type="button" variant="outline" size="icon" onClick={() => copy(value)} aria-label={`Copiar ${label}`}>
+        <Copy className="h-4 w-4" />
+      </Button>
+    </div>
+  </div>
+);
+
+/** Management panel for an official WhatsApp Cloud API (WABA) session. */
+export const WabaPanel = ({ session }: { session: SessionInfo }) => {
+  const [cfg, setCfg] = useState<WabaConfig | null>(null);
+  const [open, setOpen] = useState(!session.paired);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [edit, setEdit] = useState({ access_token: "", app_secret: "", forward_url: "", graph_version: "" });
+  const [phone, setPhone] = useState("");
+  const [permBody, setPermBody] = useState("Gostaríamos de te ligar sobre a sua solicitação.");
+  const [perm, setPerm] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [tab, setTab] = useState<"webhook" | "calling" | "permission" | "connection">("webhook");
+
+  useEffect(() => {
+    let alive = true;
+    getWabaSession(session.id)
+      .then((c) => {
+        if (!alive) return;
+        setCfg(c);
+        setEdit({ access_token: "", app_secret: "", forward_url: c.forward_url, graph_version: c.graph_version });
+      })
+      .catch((e) => toast.error((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [session.id, session.state]);
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const origin = (cfg?.public_url || window.location.origin).replace(/\/$/, "");
+  const webhookUrl = cfg ? `${origin}${cfg.webhook_path}` : "";
+  const provider = cfg?.app_mode === "provider";
+
+  return (
+    <Card className="mx-auto max-w-3xl">
+      <CardHeader className="cursor-pointer select-none" onClick={() => setOpen((v) => !v)}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-2">
+              API oficial (WABA)
+              <Badge variant="outline">{provider ? "Meu app (Tech Provider)" : "App próprio do cliente"}</Badge>
+            </CardTitle>
+            <CardDescription className="truncate">
+              {cfg ? `ID do número ${cfg.phone_number_id}${cfg.display_phone ? ` · ${cfg.display_phone}` : ""}` : "Carregando…"}
+            </CardDescription>
+          </div>
+          {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </div>
+        {session.error && <p className="pt-2 text-sm text-destructive">{session.error}</p>}
+      </CardHeader>
+
+      {open && cfg && (
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap gap-1 border-b">
+            {(
+              [
+                ["webhook", "Webhook"],
+                ["calling", "Ligações"],
+                ["permission", "Permissão de ligação"],
+                ["connection", "Conexão"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={cn(
+                  "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+                  tab === key
+                    ? "border-primary text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {tab === "webhook" && (
+          <section className="space-y-3">
+            {provider ? (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Este número usa o seu app de Tech Provider. Os eventos chegam no webhook do app ({origin}/webhook/waba,
+                  configurado uma vez em “Meu app”), separados pelo ID do número. Se o webhook do seu app aponta para a
+                  sua plataforma, redirecione só este número para o WaCalls:
+                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <div className="flex items-center">
+                    <Button
+                      size="sm"
+                      disabled={!!busy}
+                      onClick={() =>
+                        setConfirm({
+                          title: "Redirecionar webhooks deste número?",
+                          description:
+                            "A Meta passa a enviar os eventos deste número (ligações e mensagens) para o WaCalls, no lugar da URL padrão do seu app. Os outros números não mudam. Se “Repassar webhooks para” estiver preenchido em “Meu app”, o WaCalls reenvia cada evento para a sua plataforma. Se o endereço do WaCalls sair do ar, este número deixa de receber eventos até você usar o padrão do app.",
+                          confirmLabel: "Redirecionar",
+                          action: () =>
+                            run("override", async () => {
+                              const r = await setWebhookOverride(session.id);
+                              toast.success(`Os webhooks deste número agora vão para ${r.callback_url}`);
+                            }),
+                        })
+                      }
+                    >
+                      {busy === "override" && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Redirecionar webhooks deste número para o WaCalls
+                    </Button>
+                    <HelpTip text="Faz só este número enviar os webhooks para o WaCalls, em vez da URL padrão do seu app na Meta. Necessário para as ligações deste número tocarem aqui." />
+                  </div>
+                  <div className="flex items-center">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!!busy}
+                      onClick={() =>
+                        setConfirm({
+                          title: "Voltar ao webhook padrão do app?",
+                          description:
+                            "Remove o redirecionamento: os eventos deste número voltam a ir direto para a URL de webhook do seu app na Meta. O WaCalls deixa de receber as ligações deste número.",
+                          confirmLabel: "Usar padrão do app",
+                          action: () =>
+                            run("unoverride", async () => {
+                              await setWebhookOverride(session.id, true);
+                              toast.success("Número voltou para o webhook padrão do app");
+                            }),
+                        })
+                      }
+                    >
+                      {busy === "unoverride" && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Usar padrão do app
+                    </Button>
+                    <HelpTip text="Desfaz o redirecionamento. O número volta a mandar os webhooks direto para a URL do seu app na Meta (por exemplo, a sua plataforma), e o WaCalls para de receber as ligações dele." />
+                  </div>
+                  <div className="flex items-center">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!!busy || !cfg.waba_id}
+                      onClick={() =>
+                        setConfirm({
+                          title: "Inscrever o seu app nesta WABA?",
+                          description:
+                            "Inscreve o seu app de Tech Provider na conta do WhatsApp Business deste número, para a Meta enviar os webhooks dela ao seu app. Se já estiver inscrito, nada muda.",
+                          confirmLabel: "Inscrever",
+                          action: () =>
+                            run("subscribe", async () => {
+                              await subscribeWabaApp(session.id);
+                              toast.success("App inscrito nos webhooks desta WABA");
+                            }),
+                        })
+                      }
+                    >
+                      {busy === "subscribe" && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Inscrever app na WABA
+                    </Button>
+                    <HelpTip
+                      text={
+                        cfg.waba_id
+                          ? "Inscreve o seu app na conta do WhatsApp Business do cliente. Sem isso, a Meta não envia nenhum webhook dessa conta. O Embedded Signup faz isso sozinho; com token colado, clique uma vez. Repetir não causa problema."
+                          : "Precisa do WABA ID: preencha na aba Conexão para habilitar este botão."
+                      }
+                    />
+                  </div>
+                </div>
+                <CopyRow label="URL de callback própria deste número" value={webhookUrl} />
+                <CopyRow label="Token de verificação / X-WaCalls-Token" value={cfg.verify_token} />
+                {!cfg.has_app_secret && (
+                  <p className="text-xs text-amber-600">O app de Tech Provider não tem app secret: as assinaturas não são verificadas.</p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  No painel do app do cliente na Meta → WhatsApp → Configuração, informe esta URL de callback e o token de
+                  verificação e assine o campo <code>calls</code> (e <code>messages</code> para as respostas de permissão).
+                  Se outro sistema já recebe os webhooks, informe-o em “Repassar webhooks para” abaixo, ou faça ele enviar
+                  o payload original para cá com o header <code>X-WaCalls-Token</code>.
+                </p>
+                <CopyRow label="URL de callback (este número)" value={webhookUrl} />
+                <CopyRow label="URL de callback (todos os números, separados por phone_number_id)" value={`${origin}/webhook/waba`} />
+                <CopyRow label="Token de verificação / X-WaCalls-Token" value={cfg.verify_token} />
+                {!cfg.has_app_secret && (
+                  <p className="text-xs text-amber-600">
+                    Sem app secret: webhooks sem assinatura são aceitos. Informe-o para validar as assinaturas da Meta.
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+          )}
+
+          {tab === "calling" && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={!!busy}
+                onClick={() =>
+                  run("enable", async () => {
+                    await setWabaCalling(session.id, true);
+                    toast.success("Ligações ativadas no número");
+                  })
+                }
+              >
+                {busy === "enable" ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4" />}
+                Ativar ligações
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!!busy}
+                onClick={() =>
+                  run("disable", async () => {
+                    await setWabaCalling(session.id, false);
+                    toast.success("Ligações desativadas no número");
+                  })
+                }
+              >
+                Desativar ligações
+              </Button>
+            </div>
+          </section>
+          )}
+
+          {tab === "permission" && (
+          <section className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              Para ligar para um cliente, ele precisa dar permissão antes. O pedido vai como mensagem interativa do
+              WhatsApp e só funciona dentro da janela de atendimento de 24h aberta.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                className="min-w-[180px] flex-1"
+                placeholder="+55 11 99999 9999"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                inputMode="tel"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!!busy || !phone.trim()}
+                onClick={() =>
+                  run("check", async () => {
+                    const r = await getCallPermission(session.id, phone);
+                    setPerm(r.permission?.status ?? "unknown");
+                  })
+                }
+              >
+                {busy === "check" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                Verificar
+              </Button>
+            </div>
+            <Input value={permBody} onChange={(e) => setPermBody(e.target.value)} placeholder="Texto da mensagem" />
+            <div className="flex items-center gap-3">
+              <Button
+                size="sm"
+                disabled={!!busy || !phone.trim()}
+                onClick={() =>
+                  run("request", async () => {
+                    await sendPermissionRequest(session.id, phone, permBody);
+                    toast.success("Pedido de permissão enviado");
+                  })
+                }
+              >
+                {busy === "request" && <Loader2 className="h-4 w-4 animate-spin" />}
+                Enviar pedido de permissão
+              </Button>
+              {perm && (
+                <Badge variant={perm === "no_permission" ? "destructive" : "success"}>permissão: {perm}</Badge>
+              )}
+            </div>
+          </section>
+          )}
+
+          {tab === "connection" && (
+          <section className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="w-token">Token de acesso ({cfg.access_token})</Label>
+                <Input
+                  id="w-token"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Deixe vazio para manter"
+                  value={edit.access_token}
+                  onChange={(e) => setEdit((x) => ({ ...x, access_token: e.target.value }))}
+                />
+              </div>
+              <div className={provider ? "hidden" : "space-y-1.5"}>
+                <Label htmlFor="w-secret">App secret {cfg.app_secret ? `(${cfg.app_secret})` : ""}</Label>
+                <Input
+                  id="w-secret"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Deixe vazio para manter"
+                  value={edit.app_secret}
+                  onChange={(e) => setEdit((x) => ({ ...x, app_secret: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="w-forward">Repassar webhooks para</Label>
+                <Input
+                  id="w-forward"
+                  placeholder="https://…"
+                  value={edit.forward_url}
+                  onChange={(e) => setEdit((x) => ({ ...x, forward_url: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="w-version">Versão da Graph API</Label>
+                <Input
+                  id="w-version"
+                  value={edit.graph_version}
+                  onChange={(e) => setEdit((x) => ({ ...x, graph_version: e.target.value }))}
+                />
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!!busy}
+              onClick={() =>
+                run("save", async () => {
+                  const c = await updateWabaSession(session.id, {
+                    name: cfg.name,
+                    phone_number_id: cfg.phone_number_id,
+                    waba_id: cfg.waba_id,
+                    verify_token: cfg.verify_token,
+                    ...edit,
+                  });
+                  setCfg(c);
+                  setEdit((x) => ({ ...x, access_token: "", app_secret: "" }));
+                  toast.success("Salvo e token validado");
+                })
+              }
+            >
+              {busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Salvar
+            </Button>
+          </section>
+          )}
+        </CardContent>
+      )}
+      <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{confirm?.title}</DialogTitle>
+            <DialogDescription className="leading-relaxed">{confirm?.description}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirm(null)}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => {
+                const c = confirm;
+                setConfirm(null);
+                c?.action();
+              }}
+            >
+              {confirm?.confirmLabel}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+};

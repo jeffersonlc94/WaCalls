@@ -48,7 +48,7 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
       ) : (
         <Button size="sm" disabled={busy} onClick={() => run(() => pairSession(session.id))}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
-          Reactivate
+          {session.kind === "waba" ? "Revalidar token" : "Reactivate"}
         </Button>
       )}
     </div>

@@ -1,0 +1,38 @@
+services:
+  wacalls:
+    build:
+      context: .
+      args:
+        VERSION: ${WACALLS_VERSION:-dev} # e.g. WACALLS_VERSION=$(git describe --tags) docker compose build
+    image: wacalls:local
+    container_name: wacalls
+    restart: unless-stopped
+    ports:
+      - "8080:8080"                 # UI + API + /webhook/waba
+      - "40000-40100:40000-40100/udp" # WebRTC media (browser and Meta legs)
+    volumes:
+      - wacalls-data:/data          # wacalls.db (QR sessions + WABA tokens)
+    command:
+      - "-webrtc-ports=40000-40100"
+      - "-browser-ip=${WACALLS_BROWSER_IP:-127.0.0.1}" # IP the browser uses to reach the container
+      - "-waba-public-ip=${WACALLS_PUBLIC_IP:-}"       # set on a server with a public IP
+      # - "-debug=true"
+
+  # Public HTTPS for Meta's webhook (only /webhook/waba is exposed):
+  #   docker compose --profile tunnel up -d
+  #   docker compose logs tunnel   -> https://<random>.trycloudflare.com
+  webhook-gateway:
+    image: nginx:alpine
+    profiles: ["tunnel"]
+    depends_on: [wacalls]
+    volumes:
+      - ./deploy/webhook-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    depends_on: [webhook-gateway]
+    command: tunnel --no-autoupdate --url http://webhook-gateway:8088
+
+volumes:
+  wacalls-data:
