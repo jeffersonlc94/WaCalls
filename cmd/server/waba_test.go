@@ -197,6 +197,12 @@ func TestWabaIncomingCallFlow(t *testing.T) {
 	if pre.CallID != "wacid.1" || pre.Session == nil || !strings.Contains(pre.Session.SDP, "opus/48000/2") {
 		t.Fatalf("bad pre_accept: %+v", pre)
 	}
+	// The call is published right after Meta answers pre_accept.
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if _, ok := s.broker.getCall("wacid.1"); ok {
+			break
+		}
+	}
 	if rec, ok := s.broker.getCall("wacid.1"); !ok || rec.Status != StatusRinging || rec.Peer != "5511999990000@s.whatsapp.net" {
 		t.Fatalf("call not ringing: %+v", rec)
 	}
@@ -379,5 +385,71 @@ func TestWabaEmbeddedSignupDoesNotLeakAppSecret(t *testing.T) {
 	code, body := call(http.MethodPost, "/api/waba/embedded-signup", `{"code":"CODE","phone_number_id":"PNID"}`)
 	if code != http.StatusBadGateway || strings.Contains(body, "PROVIDERSECRET") {
 		t.Fatalf("unexpected answer or leaked secret: %d %s", code, body)
+	}
+}
+
+// The panel shows which SIP provider holds the number and can disconnect it.
+func TestWabaSIPShowAndDisable(t *testing.T) {
+	var mu sync.Mutex
+	status, posted := "ENABLED", ""
+	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/PNID/settings") && r.Method == http.MethodPost:
+			b, _ := io.ReadAll(r.Body)
+			posted, status = string(b), "DISABLED"
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case strings.HasSuffix(r.URL.Path, "/PNID/settings"):
+			_, _ = w.Write([]byte(`{"calling":{"status":"ENABLED","sip":{"status":"` + status + `","servers":[{"app_id":123456789012345,"hostname":"sip.example.com","port":5062,"sip_user_password":"HIDDEN"}]}}}`))
+		case strings.HasSuffix(r.URL.Path, "/PNID/calls"):
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":{"message":"Method not allowed: Graph API calls are not allowed for SIP enabled numbers","code":131055}}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"PNID","display_phone_number":"+1 555 000 1111","verified_name":"Acme"}`))
+		}
+	}))
+	defer graph.Close()
+	s := newWabaTestServer(t, graph.URL)
+	ws, err := s.waba.Create(context.Background(), wabaConfig{Name: "A", PhoneNumberID: "PNID", AccessToken: "TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.wabaRoutes(mux)
+	api := httptest.NewServer(mux)
+	defer api.Close()
+
+	call := func(method, path string) string {
+		t.Helper()
+		req, _ := http.NewRequest(method, api.URL+"/api/waba/sessions/"+ws.id()+path, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b)
+		}
+		return string(b)
+	}
+
+	got := call(http.MethodGet, "/sip")
+	if !strings.Contains(got, `"ENABLED"`) || !strings.Contains(got, "sip.example.com") || !strings.Contains(got, "123456789012345") || strings.Contains(got, "HIDDEN") {
+		t.Fatalf("sip: %s", got)
+	}
+	if posted != "" {
+		t.Fatalf("reading SIP changed the settings: %s", posted)
+	}
+	if got = call(http.MethodPost, "/sip/disable"); !strings.Contains(got, `"DISABLED"`) {
+		t.Fatalf("disable: %s", got)
+	}
+	if posted != `{"calling":{"sip":{"status":"DISABLED"}}}` {
+		t.Fatalf("unexpected settings body: %s", posted)
+	}
+	hint := (&waba.APIError{Code: 131055, Message: "Graph API calls are not allowed for SIP enabled numbers"}).Hint()
+	if !strings.Contains(hint, "SIP") {
+		t.Fatalf("no hint for SIP enabled numbers: %q", hint)
 	}
 }

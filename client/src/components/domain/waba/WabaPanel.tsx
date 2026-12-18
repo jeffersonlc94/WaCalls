@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, CircleHelp, Copy, Loader2, PhoneCall, Save, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleHelp, Copy, Loader2, PhoneCall, RefreshCw, Save, ShieldCheck, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,13 +16,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  disableWabaSip,
   getCallPermission,
   getWabaSession,
+  getWabaSip,
   sendPermissionRequest,
   setWabaCalling,
   setWebhookOverride,
   subscribeWabaApp,
   updateWabaSession,
+  type SipSettings,
   type WabaConfig,
 } from "@/services/waba";
 import type { SessionInfo } from "@/types/session";
@@ -50,6 +53,9 @@ const HelpTip = ({ text }: { text: string }) => (
     <TooltipContent className="max-w-xs leading-relaxed">{text}</TooltipContent>
   </Tooltip>
 );
+
+const sipServers = (sip: SipSettings): string =>
+  sip.servers.map((s) => (s.port ? `${s.hostname}:${s.port}` : s.hostname)).join(", ") || "servidor não informado pela Meta";
 
 type Confirm = { title: string; description: string; confirmLabel: string; action: () => void };
 
@@ -90,6 +96,51 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
       alive = false;
     };
   }, [session.id, session.state]);
+
+  const [sip, setSip] = useState<SipSettings | null>(null);
+  const [sipError, setSipError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || tab !== "calling") return;
+    let alive = true;
+    setSip(null);
+    setSipError(null);
+    getWabaSip(session.id)
+      .then((s) => alive && setSip(s))
+      .catch((e) => alive && setSipError((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [open, tab, session.id, session.state]);
+
+  const loadSip = async (): Promise<SipSettings> => {
+    const s = await getWabaSip(session.id);
+    setSip(s);
+    setSipError(null);
+    return s;
+  };
+
+  // Reads the provider again right before asking, so the confirmation names the current one.
+  const askDisableSip = () =>
+    run("sip", async () => {
+      const s = await loadSip();
+      if (s.status !== "ENABLED") {
+        toast.info("O SIP já está desativado neste número");
+        return;
+      }
+      setConfirm({
+        title: "Desconectar o provedor SIP deste número?",
+        description: `${cfg?.display_phone || "Este número"} está conectado a: ${sipServers(s)}. Ao desativar, as ligações por esse provedor param e o número passa a poder usar o WaCalls. Para voltar, será preciso ativar o SIP de novo na Meta.`,
+        confirmLabel: "Desativar SIP",
+        action: () =>
+          run("sip", async () => {
+            const after = await disableWabaSip(session.id);
+            setSip(after);
+            if (after.status === "ENABLED") toast.warning("A Meta ainda mostra o SIP ativado. Atualize em alguns instantes.");
+            else toast.success("SIP desativado neste número");
+          }),
+      });
+    });
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -294,6 +345,48 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
               >
                 Desativar ligações
               </Button>
+            </div>
+            <div className="space-y-2 rounded-md border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 text-sm font-medium">
+                  Provedor conectado por SIP
+                  <HelpTip text="Outro provedor de telefonia pode receber as ligações deste número por SIP. Enquanto ele estiver conectado, a Meta não deixa o WaCalls ligar por este número." />
+                  {sip && (
+                    <Badge variant={sip.status === "ENABLED" ? "destructive" : "success"}>
+                      {sip.status === "ENABLED" ? "Conectado" : "Desativado"}
+                    </Badge>
+                  )}
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  disabled={!!busy}
+                  aria-label="Atualizar provedor SIP"
+                  onClick={() => run("sip", async () => void (await loadSip()))}
+                >
+                  <RefreshCw className="h-4 w-4" />
+                </Button>
+              </div>
+              {sipError ? (
+                <p className="text-xs text-destructive">{sipError}</p>
+              ) : !sip ? (
+                <p className="text-xs text-muted-foreground">Consultando a Meta…</p>
+              ) : sip.status === "ENABLED" ? (
+                <>
+                  <p className="text-sm">
+                    As ligações deste número vão para <code className="break-all">{sipServers(sip)}</code>
+                  </p>
+                  <Button size="sm" variant="destructive" disabled={!!busy} onClick={askDisableSip}>
+                    {busy === "sip" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unplug className="h-4 w-4" />}
+                    Desativar SIP
+                  </Button>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Nenhum provedor está usando este número por SIP.
+                  {sip.servers.length > 0 && ` Último cadastrado: ${sipServers(sip)}.`}
+                </p>
+              )}
             </div>
           </section>
           )}

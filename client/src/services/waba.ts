@@ -84,6 +84,17 @@ export const getWabaSettings = (sid: string) =>
 export const setWabaCalling = (sid: string, enabled: boolean) =>
   request<{ success: boolean; status: string }>("POST", `/api/waba/sessions/${sid}/calling`, { enabled });
 
+export type SipSettings = {
+  status: "ENABLED" | "DISABLED" | string;
+  servers: { hostname: string; port?: number; app_id?: number | string }[];
+};
+
+export const getWabaSip = (sid: string) =>
+  request<{ sip: SipSettings }>("GET", `/api/waba/sessions/${sid}/sip`).then((r) => r.sip);
+
+export const disableWabaSip = (sid: string) =>
+  request<{ sip: SipSettings }>("POST", `/api/waba/sessions/${sid}/sip/disable`).then((r) => r.sip);
+
 export const getCallPermission = (sid: string, phone: string) =>
   request<CallPermission>("GET", `/api/waba/sessions/${sid}/permission?phone=${encodeURIComponent(phone)}`);
 

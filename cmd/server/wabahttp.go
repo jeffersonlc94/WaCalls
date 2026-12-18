@@ -27,6 +27,8 @@ func (s *server) wabaRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/waba/sessions/{sid}/validate", s.handleWabaValidate)
 	mux.HandleFunc("GET /api/waba/sessions/{sid}/settings", s.handleWabaSettings)
 	mux.HandleFunc("POST /api/waba/sessions/{sid}/calling", s.handleWabaCalling)
+	mux.HandleFunc("GET /api/waba/sessions/{sid}/sip", s.handleWabaSIP)
+	mux.HandleFunc("POST /api/waba/sessions/{sid}/sip/disable", s.handleWabaSIPDisable)
 	mux.HandleFunc("GET /api/waba/sessions/{sid}/permission", s.handleWabaPermission)
 	mux.HandleFunc("POST /api/waba/sessions/{sid}/permission-request", s.handleWabaPermissionRequest)
 
@@ -150,6 +152,42 @@ func (s *server) handleWabaSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+func (s *server) handleWabaSIP(w http.ResponseWriter, r *http.Request) {
+	ws := s.wabaByID(w, r.PathValue("sid"))
+	if ws == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
+	defer cancel()
+	sip, err := ws.graph().GetSIP(ctx)
+	if err != nil {
+		writeGraphErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sip": sip})
+}
+
+// handleWabaSIPDisable turns SIP off and answers with what Meta reports afterwards.
+func (s *server) handleWabaSIPDisable(w http.ResponseWriter, r *http.Request) {
+	ws := s.wabaByID(w, r.PathValue("sid"))
+	if ws == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
+	defer cancel()
+	if err := ws.graph().DisableSIP(ctx); err != nil {
+		writeGraphErr(w, err)
+		return
+	}
+	s.log.Info("waba SIP disabled", "session", ws.id())
+	sip, err := ws.graph().GetSIP(ctx)
+	if err != nil {
+		writeGraphErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sip": sip})
 }
 
 func (s *server) handleWabaCalling(w http.ResponseWriter, r *http.Request) {

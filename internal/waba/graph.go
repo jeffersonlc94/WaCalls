@@ -133,6 +133,9 @@ func (e *APIError) Hint() string {
 	case 190:
 		return "token de acesso inválido ou expirado"
 	}
+	if strings.Contains(e.Message, "SIP enabled") {
+		return "este número está conectado a outro provedor por SIP: veja qual é e desative na aba Ligações do painel da API oficial"
+	}
 	return ""
 }
 
@@ -275,6 +278,47 @@ type CallingSettings struct {
 // UpdateCallingSettings enables or disables calling on the phone number.
 func (c *Client) UpdateCallingSettings(ctx context.Context, s CallingSettings) error {
 	return c.do(ctx, http.MethodPost, c.PhoneNumberID+"/settings", map[string]any{"calling": s}, nil)
+}
+
+// SIPServer is a provider's SIP endpoint registered on the phone number.
+type SIPServer struct {
+	Hostname string      `json:"hostname"`
+	Port     int         `json:"port,omitempty"`
+	AppID    json.Number `json:"app_id,omitempty"`
+}
+
+// SIPSettings is the "calling.sip" object of the phone number settings. While
+// its status is ENABLED Meta refuses calls made through the Graph API.
+type SIPSettings struct {
+	Status  string      `json:"status"`
+	Servers []SIPServer `json:"servers"`
+}
+
+// GetSIP returns which SIP servers the number is connected to, if any.
+func (c *Client) GetSIP(ctx context.Context) (SIPSettings, error) {
+	var out struct {
+		Calling struct {
+			SIP SIPSettings `json:"sip"`
+		} `json:"calling"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.PhoneNumberID+"/settings", nil, &out); err != nil {
+		return SIPSettings{}, err
+	}
+	sip := out.Calling.SIP
+	if sip.Status == "" {
+		sip.Status = "DISABLED" // Meta's default when SIP was never configured
+	}
+	if sip.Servers == nil {
+		sip.Servers = []SIPServer{}
+	}
+	return sip, nil
+}
+
+// DisableSIP turns SIP signaling off and leaves the other calling settings as
+// they are. Meta keeps the registered servers, so SIP can be enabled again.
+func (c *Client) DisableSIP(ctx context.Context) error {
+	body := map[string]any{"calling": map[string]any{"sip": map[string]any{"status": "DISABLED"}}}
+	return c.do(ctx, http.MethodPost, c.PhoneNumberID+"/settings", body, nil)
 }
 
 // CallPermission is the answer of GET /{PHONE_NUMBER_ID}/call_permissions.
