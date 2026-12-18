@@ -57,6 +57,12 @@ const HelpTip = ({ text }: { text: string }) => (
 const sipServers = (sip: SipSettings): string =>
   sip.servers.map((s) => (s.port ? `${s.hostname}:${s.port}` : s.hostname)).join(", ") || "servidor não informado pela Meta";
 
+const permLabels: Record<string, string> = {
+  no_permission: "Sem permissão de ligação",
+  temporary: "Permissão temporária",
+  permanent: "Permissão permanente",
+};
+
 type Confirm = { title: string; description: string; confirmLabel: string; action: () => void };
 
 const CopyRow = ({ label, value }: { label: string; value: string }) => (
@@ -402,7 +408,10 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                 className="min-w-[180px] flex-1"
                 placeholder="+55 11 99999 9999"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setPerm(null);
+                }}
                 inputMode="tel"
               />
               <Button
@@ -427,8 +436,11 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                 disabled={!!busy || !phone.trim()}
                 onClick={() =>
                   run("request", async () => {
-                    await sendPermissionRequest(session.id, phone, permBody);
-                    toast.success("Pedido de permissão enviado");
+                    const r = await sendPermissionRequest(session.id, phone, permBody);
+                    if (r.already_permitted) {
+                      setPerm("permanent");
+                      toast.info("Este cliente já deu permissão de ligação. Pode ligar direto pelo discador.");
+                    } else toast.success("Pedido de permissão enviado");
                   })
                 }
               >
@@ -436,7 +448,7 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                 Enviar pedido de permissão
               </Button>
               {perm && (
-                <Badge variant={perm === "no_permission" ? "destructive" : "success"}>permissão: {perm}</Badge>
+                <Badge variant={perm === "no_permission" ? "destructive" : "success"}>{permLabels[perm] ?? `Permissão: ${perm}`}</Badge>
               )}
             </div>
           </section>

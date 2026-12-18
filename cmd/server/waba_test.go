@@ -453,3 +453,36 @@ func TestWabaSIPShowAndDisable(t *testing.T) {
 		t.Fatalf("no hint for SIP enabled numbers: %q", hint)
 	}
 }
+
+// Asking a user who already allowed calls is reported as a notice, other refusals as errors.
+func TestWabaPermissionRequestAlreadyPermitted(t *testing.T) {
+	for code, want := range map[string]struct {
+		status int
+		body   string
+	}{
+		"138017": {http.StatusOK, `"already_permitted":true`},
+		"131047": {http.StatusBadGateway, `"error"`},
+	} {
+		graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/PNID/messages") {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte(`{"error":{"message":"refused","code":` + code + `}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"PNID","display_phone_number":"+1 555 000 1111","verified_name":"Acme"}`))
+		}))
+		s := newWabaTestServer(t, graph.URL)
+		ws, err := s.waba.Create(context.Background(), wabaConfig{Name: "A", PhoneNumberID: "PNID", AccessToken: "TOKEN"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		s.wabaRoutes(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/waba/sessions/"+ws.id()+"/permission-request", strings.NewReader(`{"phone":"5511999990000","body":"oi"}`)))
+		graph.Close()
+		if rec.Code != want.status || !strings.Contains(rec.Body.String(), want.body) {
+			t.Errorf("code %s: got %d %s", code, rec.Code, rec.Body)
+		}
+	}
+}

@@ -99,7 +99,7 @@ export const getCallPermission = (sid: string, phone: string) =>
   request<CallPermission>("GET", `/api/waba/sessions/${sid}/permission?phone=${encodeURIComponent(phone)}`);
 
 export const sendPermissionRequest = (sid: string, phone: string, body: string) =>
-  request<{ message_id: string }>("POST", `/api/waba/sessions/${sid}/permission-request`, { phone, body });
+  request<{ message_id?: string; already_permitted?: boolean }>("POST", `/api/waba/sessions/${sid}/permission-request`, { phone, body });
 
 export const getWabaApp = () => request<{ app: WabaApp }>("GET", "/api/waba/app").then((r) => r.app);
 

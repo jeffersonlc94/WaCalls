@@ -54,6 +54,8 @@ const (
 // Error codes the Calling API returns that the UI explains.
 const (
 	ErrCodeNoCallPermission = 138006
+	// ErrCodeAlreadyPermitted answers a permission request to a user who already allowed calls for good.
+	ErrCodeAlreadyPermitted = 138017
 	ErrCodeCallLimit        = 138037
 	ErrCodeNotEligible      = 138039
 	ErrCodeAppTooOld        = 131026
@@ -124,6 +126,8 @@ func (e *APIError) Hint() string {
 	switch e.Code {
 	case ErrCodeNoCallPermission:
 		return "este usuário não deu permissão de ligação: envie um pedido de permissão antes"
+	case ErrCodeAlreadyPermitted:
+		return "este cliente já deu permissão de ligação"
 	case ErrCodeCallLimit:
 		return "limite de ligações feitas pela empresa atingido neste número"
 	case ErrCodeNotEligible:

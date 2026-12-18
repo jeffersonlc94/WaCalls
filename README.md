@@ -320,7 +320,7 @@ to disable) and `-waba-public-ip` for 1:1 NAT hosts (cloud VMs).
 | `GET` | `/api/waba/sessions/{sid}/sip` | SIP status and the provider servers registered on the number |
 | `POST` | `/api/waba/sessions/{sid}/sip/disable` | Disable SIP (Meta refuses Graph API calls while it is enabled) |
 | `GET` | `/api/waba/sessions/{sid}/permission?phone=` | User call permission |
-| `POST` | `/api/waba/sessions/{sid}/permission-request` | Send `call_permission_request` (`{ phone, body }`) |
+| `POST` | `/api/waba/sessions/{sid}/permission-request` | Send `call_permission_request` (`{ phone, body }`); answers `{ already_permitted: true }` when the user already allowed calls |
 | `GET/PUT` | `/api/waba/app` | Tech Provider app settings (secret masked) |
 | `POST` | `/api/waba/embedded-signup` | Finish Embedded Signup (`{ code, waba_id, phone_number_id, name, pin? }`) |
 | `POST` | `/api/waba/sessions/{sid}/subscribe` | Subscribe the app to the session's WABA |

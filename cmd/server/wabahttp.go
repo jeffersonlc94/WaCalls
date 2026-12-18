@@ -258,6 +258,12 @@ func (s *server) handleWabaPermissionRequest(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), wabaGraphTimeout)
 	defer cancel()
 	id, err := ws.graph().SendCallPermissionRequest(ctx, phone, strings.TrimSpace(body.Body))
+	// Not a failure: there is nothing to ask, the business can already call this user.
+	var ae *waba.APIError
+	if errors.As(err, &ae) && ae.Code == waba.ErrCodeAlreadyPermitted {
+		writeJSON(w, http.StatusOK, map[string]any{"already_permitted": true})
+		return
+	}
 	if err != nil {
 		writeGraphErr(w, err)
 		return
