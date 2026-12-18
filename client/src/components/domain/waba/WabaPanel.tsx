@@ -439,9 +439,15 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                 size="sm"
                 disabled={!!busy}
                 onClick={() =>
-                  run("enable", async () => {
-                    await setWabaCalling(session.id, true);
-                    toast.success("Ligações ativadas no número");
+                  setConfirm({
+                    title: "Ativar ligações neste número?",
+                    description: `${cfg.display_phone || "Este número"} passa a poder fazer e receber ligações pelo WhatsApp. Os clientes podem ver o botão de ligar na conversa.`,
+                    confirmLabel: "Ativar ligações",
+                    action: () =>
+                      run("enable", async () => {
+                        await setWabaCalling(session.id, true);
+                        toast.success("Ligações ativadas no número");
+                      }),
                   })
                 }
               >
@@ -453,12 +459,19 @@ export const WabaPanel = ({ session }: { session: SessionInfo }) => {
                 variant="outline"
                 disabled={!!busy}
                 onClick={() =>
-                  run("disable", async () => {
-                    await setWabaCalling(session.id, false);
-                    toast.success("Ligações desativadas no número");
+                  setConfirm({
+                    title: "Desativar ligações neste número?",
+                    description: `${cfg.display_phone || "Este número"} deixa de fazer e receber ligações pelo WhatsApp, no WaCalls e em qualquer outro provedor. As mensagens continuam funcionando. Você pode ativar de novo quando quiser.`,
+                    confirmLabel: "Desativar ligações",
+                    action: () =>
+                      run("disable", async () => {
+                        await setWabaCalling(session.id, false);
+                        toast.success("Ligações desativadas no número");
+                      }),
                   })
                 }
               >
+                {busy === "disable" && <Loader2 className="h-4 w-4 animate-spin" />}
                 Desativar ligações
               </Button>
             </div>
